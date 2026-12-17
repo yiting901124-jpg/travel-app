@@ -52,7 +52,7 @@ const local = {
 };
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', planView: 'list', readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -143,19 +143,20 @@ function tripFields(t) {
       <label>出發日<input type="date" name="start" required value="${esc(t.start)}" /></label>
       <label>回程日<input type="date" name="end" required value="${esc(t.end)}" /></label>
     </div>
-    <label>記帳幣別<input name="currency" value="${esc(t.currency)}" placeholder="TWD、JPY…" /></label>`;
+    <label>主要幣別（分帳、結清用這個幣別算）<select name="currency">${CURRENCIES.map(c =>
+      `<option ${c === (t.currency || 'TWD').toUpperCase() ? 'selected' : ''}>${c}</option>`).join('')}</select></label>`;
 }
 function readTripFields(fd) {
   const start = fd.get('start');
   const end = fd.get('end') < start ? start : fd.get('end');
-  return { name: fd.get('name').trim(), start, end, currency: fd.get('currency').trim() };
+  return { name: fd.get('name').trim(), start, end, currency: fd.get('currency').trim().toUpperCase() };
 }
 
 /* ---------- 打開旅程 ---------- */
-async function openTrip(id) {
-  if (state.id === id) return;
+async function openTrip(id, readonly = false) {
+  if (state.id === id && state.readonly === readonly) return;
   if (state.unwatch) state.unwatch();
-  Object.assign(state, { id, data: null, tab: 'plan', day: null });
+  Object.assign(state, { id, data: null, tab: readonly ? 'recap' : 'plan', day: null, readonly });
   $('#view').innerHTML = '<p class="empty">載入中…</p>';
   $('#backBtn').hidden = false;
   state.unwatch = store.watchTrip(id, data => {
@@ -167,13 +168,13 @@ async function openTrip(id) {
     }
     const first = !state.data;
     state.data = data;
-    local.remember(id, data.info.name, data.info.start, data.info.end);
+    if (!readonly) local.remember(id, data.info.name, data.info.start, data.info.end);
     if (first) {
       const days = dateList(data.info.start, data.info.end);
       state.day = days.includes(today()) ? today() : days[0];
     }
     scheduleRender();
-    if (!data.info.members.includes(me())) askWhoAmI();
+    if (!readonly && !data.info.members.includes(me())) askWhoAmI();
   }, err => {
     console.error(err);
     $('#view').innerHTML = `<section><p class="empty">無法讀取旅程（${esc(err.code || err.message)}）</p></section>`;
@@ -217,10 +218,11 @@ function render() {
   if (!state.data) return;
   const t = info();
   $('#title').textContent = t.name;
-  $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = false;
+  $('#backBtn').hidden = state.readonly;
+  $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = state.readonly;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   const y = window.scrollY;
-  ({ plan: renderPlan, money: renderMoney, pack: renderPack, diary: renderDiary })[state.tab]();
+  ({ plan: renderPlan, money: renderMoney, pack: renderPack, book: renderBookings, diary: renderDiary, recap: renderRecap })[state.tab]();
   window.scrollTo(0, y);
 }
 
@@ -279,14 +281,21 @@ async function share() {
 function renderPlan() {
   const items = itemsOf('plan').filter(i => i.day === state.day)
     .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  const mapMode = state.planView === 'map';
   $('#view').innerHTML = `
     ${dayStrip()}
     <section>
+      <div class="segmented">
+        <button data-pv="list" class="${mapMode ? '' : 'active'}">清單</button>
+        <button data-pv="map" class="${mapMode ? 'active' : ''}">地圖</button>
+      </div>
+      ${mapMode ? '<div id="map" class="map"></div><p class="hint" id="mapHint"></p>' : ''}
       ${items.length ? '' : '<p class="empty">這天還沒有行程</p>'}
-      <ol class="timeline">
+      <ol class="timeline ${mapMode ? 'numbered' : ''}">
         ${items.map(it => `
           <li data-id="${it.id}">
             <time>${esc(it.time) || '—'}</time>
+            ${mapMode ? `<span class="num">${items.filter(x => x.place).indexOf(it) + 1 || ''}</span>` : ''}
             <div>
               <strong>${esc(it.title)}</strong>
               ${it.place ? `<a class="place" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.place)}">📍 ${esc(it.place)}</a>` : ''}
@@ -297,6 +306,8 @@ function renderPlan() {
       <button class="primary fab" id="addPlan">＋ 新增行程</button>
     </section>`;
   bindDayStrip();
+  document.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { state.planView = b.dataset.pv; render(); });
+  if (mapMode) drawMap(items.filter(x => x.place));
   $('#addPlan').onclick = () => editPlan({ kind: 'plan', created: Date.now(), day: state.day, time: '', title: '', place: '', note: '' }, true);
   document.querySelectorAll('.timeline li').forEach(li => li.onclick = e => {
     if (e.target.closest('a')) return;
@@ -324,6 +335,7 @@ function editPlan(item, isNew) {
       await safely(store.putItem(state.id, {
         ...item, day, time: fd.get('time'), title: fd.get('title').trim(),
         place: fd.get('place').trim(), note: fd.get('note').trim(),
+        ...(fd.get('place').trim() !== item.place ? { lat: null, lng: null } : {}),
       }));
     },
   });
@@ -331,14 +343,29 @@ function editPlan(item, isNew) {
 
 /* ---------- 共同記帳 ---------- */
 const CATS = ['餐飲', '交通', '住宿', '門票', '購物', '其他'];
+const CURRENCIES = ['TWD', 'JPY', 'KRW', 'USD', 'EUR', 'HKD', 'CNY', 'THB', 'SGD', 'MYR', 'VND', 'PHP', 'IDR', 'GBP', 'AUD', 'CAD', 'NZD', 'CHF', 'MOP'];
+const baseCur = () => (info().currency || 'TWD').toUpperCase();
+// 換算成主要幣別的金額（外幣用記帳當下的匯率）
+const inBase = e => e.amount * (e.rate || 1);
+
+// 匯率：1 單位外幣 = ? 主要幣別。先用旅程裡存過的，沒有就上網抓
+async function fetchRate(from, to) {
+  if (from === to) return 1;
+  const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`);
+  const data = await res.json();
+  const r = data?.rates?.[to];
+  if (!r) throw new Error('查不到匯率');
+  return r;
+}
 
 function balances(members, expenses) {
   const bal = Object.fromEntries(members.map(m => [m, 0]));
   for (const e of expenses) {
     const split = e.split.filter(m => m in bal);
     if (!split.length || !(e.payer in bal)) continue;
-    bal[e.payer] += e.amount;
-    split.forEach(m => { bal[m] -= e.amount / split.length; });
+    const v = inBase(e);
+    bal[e.payer] += v;
+    split.forEach(m => { bal[m] -= v / split.length; });
   }
   return bal;
 }
@@ -367,11 +394,11 @@ function settle(bal) {
 function renderMoney() {
   const t = info();
   const expenses = itemsOf('expense');
-  const total = expenses.reduce((s, e) => s + e.amount, 0);
+  const total = expenses.reduce((s, e) => s + inBase(e), 0);
   const bal = balances(t.members, expenses);
   const transfers = settle(bal);
   const byCat = {};
-  expenses.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + e.amount; });
+  expenses.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + inBase(e); });
   const list = expenses.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
 
   $('#view').innerHTML = `
@@ -409,7 +436,9 @@ function renderMoney() {
           <span class="badge cat-${CATS.indexOf(e.category)}">${esc(e.category)}</span>
           <div><strong>${esc(e.title)}</strong>
             <small>${fmtDay(e.date)} · ${esc(e.payer)} 先付 · ${e.split.length === t.members.length ? '全員分' : esc(e.split.join('、')) + ' 分'}</small></div>
-          <span class="amt">${money(e.amount, '')}</span>
+          <span class="amt">${e.currency && e.currency !== baseCur()
+            ? `${money(e.amount, e.currency)}<small>≈ ${money(inBase(e), baseCur())}</small>`
+            : money(e.amount, '')}</span>
         </li>`).join('')}
       </ul>
       <button class="primary fab" id="addExp">＋ 記一筆</button>
@@ -417,6 +446,7 @@ function renderMoney() {
   $('#addExp').onclick = () => editExpense({
     kind: 'expense', created: Date.now(), date: dateList(t.start, t.end).includes(today()) ? today() : t.start,
     title: '', amount: '', payer: t.members.includes(me()) ? me() : t.members[0], split: [...t.members], category: '餐飲',
+    currency: localStorage.getItem('lastCur:' + state.id) || baseCur(), rate: null,
   }, true);
   $('#inviteBtn').onclick = share;
   $('#addMemberBtn').onclick = addMembersDialog;
@@ -439,13 +469,23 @@ function addMembersDialog() {
 
 function editExpense(e, isNew) {
   const t = info();
+  const base = baseCur();
+  const cur = e.currency || base;
+  const rates = t.rates || {};
   openDialog({
     title: isNew ? '記一筆' : '編輯花費',
     body: `
       <label>項目<input name="title" required value="${esc(e.title)}" placeholder="例如：午餐拉麵" /></label>
       <div class="grid2">
-        <label>金額（${esc(t.currency)}）<input name="amount" type="number" inputmode="decimal" step="any" min="0" required value="${esc(e.amount)}" /></label>
-        <label>日期<input name="date" type="date" required value="${esc(e.date)}" /></label>
+        <label>金額<input name="amount" type="number" inputmode="decimal" step="any" min="0" required value="${esc(e.amount)}" /></label>
+        <label>幣別<select name="currency">${[...new Set([base, cur, ...CURRENCIES])].map(c =>
+          `<option ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      </div>
+      <div class="rate-row" id="rateRow">
+        <label>匯率：1 <span id="rateFrom">${cur}</span> = ? ${base}
+          <input name="rate" type="number" inputmode="decimal" step="any" min="0" value="${esc(e.rate ?? rates[cur] ?? '')}" /></label>
+        <button type="button" id="fetchRate">抓最新匯率</button>
+        <p class="hint" id="converted"></p>
       </div>
       <div class="grid2">
         <label>誰先付<select name="payer">${t.members.map(m =>
@@ -453,18 +493,57 @@ function editExpense(e, isNew) {
         <label>分類<select name="category">${CATS.map(c =>
           `<option ${c === e.category ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
       </div>
+      <label>日期<input name="date" type="date" required value="${esc(e.date)}" /></label>
       <fieldset><legend>誰要分攤（平均分）</legend>
         ${t.members.map(m => `<label class="check"><input type="checkbox" name="split" value="${esc(m)}" ${e.split.includes(m) ? 'checked' : ''} />${esc(m)}</label>`).join('')}
       </fieldset>`,
     onDelete: isNew ? null : () => safely(store.removeItem(state.id, e.id)),
     onOk: async fd => {
       const split = fd.getAll('split');
+      const currency = fd.get('currency');
+      let rate = currency === base ? 1 : Number(fd.get('rate'));
+      if (currency !== base && !rate) {
+        try { rate = await fetchRate(currency, base); } catch { rate = 1; toast(`沒有 ${currency} 匯率，先用 1 計算，之後可再編輯`); }
+      }
+      localStorage.setItem('lastCur:' + state.id, currency);
+      if (currency !== base && rate !== rates[currency]) safely(store.updateTrip(state.id, { [`rates.${currency}`]: rate }));
       await safely(store.putItem(state.id, {
         ...e, title: fd.get('title').trim(), amount: Number(fd.get('amount')) || 0, date: fd.get('date'),
-        payer: fd.get('payer'), category: fd.get('category'), split: split.length ? split : [...t.members],
+        currency, rate, payer: fd.get('payer'), category: fd.get('category'), split: split.length ? split : [...t.members],
       }));
     },
   });
+
+  const form = $('#dialogForm');
+  const update = () => {
+    const c = form.currency.value;
+    $('#rateRow').hidden = c === base;
+    $('#rateFrom').textContent = c;
+    const amt = Number(form.amount.value), r = Number(form.rate.value);
+    $('#converted').textContent = amt && r ? `≈ ${money(amt * r, base)}` : '';
+  };
+  const getRate = async () => {
+    const c = form.currency.value;
+    if (c === base) return;
+    $('#converted').textContent = '查詢匯率中…';
+    try {
+      form.rate.value = Math.round(await fetchRate(c, base) * 1e6) / 1e6;
+    } catch {
+      $('#converted').textContent = '查不到匯率，請手動輸入';
+      return;
+    }
+    update();
+  };
+  form.currency.onchange = () => {
+    const c = form.currency.value;
+    form.rate.value = rates[c] ?? '';
+    update();
+    if (c !== base && !form.rate.value) getRate();
+  };
+  form.amount.oninput = form.rate.oninput = update;
+  $('#fetchRate').onclick = getRate;
+  update();
+  if (cur !== base && !form.rate.value) getRate();
 }
 
 /* ---------- 行李清單 ---------- */
@@ -555,6 +634,7 @@ function renderDiary() {
   $('#view').innerHTML = `
     ${dayStrip()}
     <section>
+      <button class="recap-btn" id="openRecap">📖 看整趟旅程回顧</button>
       ${others.map(([who, e]) => `
         <div class="card diary-other"><small>${esc(who)}</small><p>${esc(e.text)}</p></div>`).join('')}
       <label class="diary-label">${esc(me())} 的日記
@@ -572,6 +652,7 @@ function renderDiary() {
       </div>
     </section>`;
   bindDayStrip();
+  $('#openRecap').onclick = () => { state.tab = 'recap'; render(); window.scrollTo(0, 0); };
 
   const day = state.day;
   let timer;
@@ -625,6 +706,167 @@ async function shrink(file) {
   return out;
 }
 
+/* ---------- 行程地圖（OpenStreetMap） ---------- */
+let leafletReady;
+function loadLeaflet() {
+  leafletReady ||= new Promise((resolve, reject) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = 'vendor/leaflet.css';
+    document.head.append(css);
+    const js = document.createElement('script');
+    js.src = 'vendor/leaflet.js'; js.onload = () => resolve(window.L); js.onerror = reject;
+    document.head.append(js);
+  });
+  return leafletReady;
+}
+
+const geocoding = new Set();
+async function geocode(item) {
+  if (geocoding.has(item.id)) return;
+  geocoding.add(item.id);
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=zh-TW&q=${encodeURIComponent(item.place)}`);
+    const [hit] = await res.json();
+    await store.patchItem(state.id, item.id, hit ? { lat: Number(hit.lat), lng: Number(hit.lon) } : { lat: false, lng: false });
+  } catch (e) { console.warn('geocode failed', e); }
+}
+
+async function drawMap(items) {
+  const el = $('#map');
+  let L;
+  try { L = await loadLeaflet(); } catch { el.textContent = '地圖載入失敗，請檢查網路'; return; }
+  if (!document.body.contains(el)) return;
+  const map = L.map(el, { zoomControl: true, attributionControl: true });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap',
+  }).addTo(map);
+  const located = items.filter(i => typeof i.lat === 'number');
+  const missing = items.filter(i => i.lat == null);
+  const notFound = items.filter(i => i.lat === false);
+  const pts = located.map(i => [i.lat, i.lng]);
+  located.forEach(i => {
+    const n = items.indexOf(i) + 1;
+    L.marker([i.lat, i.lng], { icon: L.divIcon({ className: 'pin', html: `<span>${n}</span>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
+      .addTo(map).bindPopup(`<b>${esc(i.title)}</b><br>${esc(i.time || '')} ${esc(i.place)}`);
+  });
+  if (pts.length > 1) L.polyline(pts, { color: '#0f766e', weight: 3, dashArray: '6 6' }).addTo(map);
+  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); else map.setView([23.7, 121], 6);
+  const hint = [];
+  if (missing.length) hint.push(`正在找 ${missing.length} 個地點的位置…`);
+  if (notFound.length) hint.push(`找不到：${notFound.map(i => esc(i.place)).join('、')}（可把地點寫得更完整，例如加上城市名）`);
+  if (!items.length) hint.push('行程填上「地點」就會出現在地圖上');
+  $('#mapHint').innerHTML = hint.join('<br>');
+  // 依序查位置（免費服務限制每秒 1 次），查到後資料更新會自動重畫
+  for (const i of missing) { await geocode(i); await new Promise(r => setTimeout(r, 1100)); }
+}
+
+/* ---------- 訂位資訊卡 ---------- */
+const BOOK_TYPES = { flight: ['✈️', '機票'], hotel: ['🏨', '住宿'], car: ['🚗', '租車'], train: ['🚄', '交通'], ticket: ['🎟', '門票 / 活動'], other: ['📌', '其他'] };
+
+function renderBookings() {
+  const list = itemsOf('booking').sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || (a.time || '').localeCompare(b.time || ''));
+  $('#view').innerHTML = `
+    <section>
+      <p class="hint">機票、住宿、租車的確認碼和地址都放這裡，打開過一次之後，沒有網路也能看。</p>
+      ${list.length ? '' : '<p class="empty">還沒有訂位資料</p>'}
+      <div class="bookings">${list.map(b => {
+        const [icon, label] = BOOK_TYPES[b.type] || BOOK_TYPES.other;
+        return `
+        <article class="card booking" data-id="${b.id}">
+          <header><span class="b-icon">${icon}</span><div><small>${label}${b.date ? ' · ' + fmtDay(b.date) : ''}${b.time ? ' ' + esc(b.time) : ''}${b.endDate ? ' → ' + fmtDay(b.endDate) : ''}</small>
+            <strong>${esc(b.title)}</strong></div><button class="icon-btn small" data-edit="${b.id}" aria-label="編輯">✎</button></header>
+          ${b.code ? `<div class="code"><small>確認碼</small><span>${esc(b.code)}</span><button class="link" data-copy="${esc(b.code)}">複製</button></div>` : ''}
+          ${b.address ? `<a class="place" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address)}">📍 ${esc(b.address)}</a>` : ''}
+          ${b.phone ? `<a class="place" href="tel:${esc(b.phone)}">📞 ${esc(b.phone)}</a>` : ''}
+          ${b.note ? `<p>${esc(b.note)}</p>` : ''}
+        </article>`;
+      }).join('')}</div>
+      <button class="primary fab" id="addBook">＋ 新增訂位</button>
+    </section>`;
+  $('#addBook').onclick = () => editBooking({ kind: 'booking', type: 'flight', title: '', date: info().start, time: '', endDate: '', code: '', address: '', phone: '', note: '', created: Date.now() }, true);
+  document.querySelectorAll('.bookings [data-edit]').forEach(b => b.onclick = () => editBooking(list.find(x => x.id === b.dataset.edit), false));
+  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('已複製確認碼'); } catch { prompt('確認碼：', b.dataset.copy); }
+  });
+}
+
+function editBooking(b, isNew) {
+  openDialog({
+    title: isNew ? '新增訂位' : '編輯訂位',
+    body: `
+      <label>類型<select name="type">${Object.entries(BOOK_TYPES).map(([k, [i, l]]) =>
+        `<option value="${k}" ${k === b.type ? 'selected' : ''}>${i} ${l}</option>`).join('')}</select></label>
+      <label>名稱<input name="title" required value="${esc(b.title)}" placeholder="例如：長榮 BR198 台北→東京、新宿華盛頓飯店" /></label>
+      <div class="grid2">
+        <label>日期 / 入住<input type="date" name="date" value="${esc(b.date)}" /></label>
+        <label>時間<input type="time" name="time" value="${esc(b.time)}" /></label>
+      </div>
+      <label>結束日 / 退房（可不填）<input type="date" name="endDate" value="${esc(b.endDate)}" /></label>
+      <label>確認碼 / 訂位代號<input name="code" value="${esc(b.code)}" autocapitalize="characters" /></label>
+      <label>地址<input name="address" value="${esc(b.address)}" /></label>
+      <label>電話<input name="phone" type="tel" value="${esc(b.phone)}" /></label>
+      <label>備註（航廈、座位、取車地點…）<textarea name="note" rows="3">${esc(b.note)}</textarea></label>`,
+    onDelete: isNew ? null : () => safely(store.removeItem(state.id, b.id)),
+    onOk: fd => safely(store.putItem(state.id, {
+      ...b, ...Object.fromEntries(['type', 'title', 'date', 'time', 'endDate', 'code', 'address', 'phone', 'note'].map(k => [k, (fd.get(k) || '').trim()])),
+    })),
+  });
+}
+
+/* ---------- 旅程回顧 ---------- */
+function renderRecap() {
+  const t = info();
+  const days = dateList(t.start, t.end);
+  const plans = itemsOf('plan');
+  const photos = state.data.photos.slice().sort((a, b) => a.created - b.created);
+  const total = itemsOf('expense').reduce((s, e) => s + inBase(e), 0);
+  const cover = photos[0]?.src;
+  $('#view').innerHTML = `
+    <article class="recap">
+      <header class="recap-hero" ${cover ? `style="background-image:linear-gradient(transparent 30%, rgba(0,0,0,.65)), url('${cover}')"` : ''}>
+        <h2>${esc(t.name)}</h2>
+        <p>${esc(t.start)} ～ ${esc(t.end)} · ${esc(t.members.join('、'))}</p>
+      </header>
+      <div class="recap-stats">
+        <div><strong>${days.length}</strong><small>天</small></div>
+        <div><strong>${plans.length}</strong><small>個行程</small></div>
+        <div><strong>${photos.length}</strong><small>張照片</small></div>
+        <div><strong>${money(total, '')}</strong><small>${esc(baseCur())} 總花費</small></div>
+      </div>
+      ${state.readonly ? '' : `<div class="row no-print">
+        <button class="primary" id="shareRecap">分享回顧連結</button>
+        <button id="printRecap">列印 / 存成 PDF</button>
+        <button id="closeRecap">返回日記</button>
+      </div>`}
+      ${days.map((d, i) => {
+        const dp = plans.filter(p => p.day === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+        const entries = Object.entries(state.data.diary[d]?.entries || {}).filter(([, e]) => e.text);
+        const ph = photos.filter(p => p.day === d);
+        if (!dp.length && !entries.length && !ph.length) return '';
+        return `
+        <section class="recap-day">
+          <h3><span>Day ${i + 1}</span> ${fmtDay(d)}</h3>
+          ${dp.length ? `<p class="recap-route">${dp.map(p => esc(p.title)).join(' → ')}</p>` : ''}
+          ${entries.map(([who, e]) => `<blockquote><p>${esc(e.text)}</p><cite>— ${esc(who)}</cite></blockquote>`).join('')}
+          ${ph.length ? `<div class="recap-photos">${ph.map(p => `<figure><img src="${p.src}" alt="" loading="lazy" />${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
+        </section>`;
+      }).join('')}
+      ${state.readonly ? `<p class="hint center">用「旅行手帳」記錄的旅程</p>` : ''}
+    </article>`;
+  document.querySelectorAll('.recap-photos img').forEach(img => img.onclick = () => {
+    $('#lightbox img').src = img.src; $('#lightbox').hidden = false;
+  });
+  if (state.readonly) return;
+  $('#closeRecap').onclick = () => { state.tab = 'diary'; render(); };
+  $('#printRecap').onclick = () => window.print();
+  $('#shareRecap').onclick = async () => {
+    const url = location.origin + location.pathname + location.search + '#r=' + state.id;
+    if (navigator.share) { try { await navigator.share({ title: t.name + ' 回顧', url }); return; } catch { /* 改用複製 */ } }
+    try { await navigator.clipboard.writeText(url); toast('已複製回顧連結（對方只能看，不會進入編輯畫面）'); }
+    catch { prompt('複製回顧連結：', url); }
+  };
+}
+
 /* ---------- 啟動 ---------- */
 $('#backBtn').onclick = showHome;
 $('#settingsBtn').onclick = editTrip;
@@ -633,8 +875,12 @@ $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
 
 function route() {
-  const m = location.hash.match(/t=([a-z0-9]+)/);
-  if (m) openTrip(m[1]); else if (state.id) showHome();
+  const m = location.hash.match(/([tr])=([a-z0-9]+)/);
+  if (m) openTrip(m[2], m[1] === 'r'); else if (state.id) showHome();
+}
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
 }
 
 (async () => {
@@ -650,5 +896,5 @@ function route() {
     return;
   }
   window.addEventListener('hashchange', route);
-  if (/t=/.test(location.hash)) route(); else showHome();
+  if (/[tr]=/.test(location.hash)) route(); else showHome();
 })();
