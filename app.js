@@ -52,7 +52,7 @@ const local = {
 };
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', planView: 'list', readonly: false, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -284,52 +284,17 @@ function gmapOpen(it) {
   if (isUrl(it.mapUrl)) return it.mapUrl;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.place)}`;
 }
-function gmapEmbed(it) {
-  const at = (it.mapUrl || '').match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || (it.mapUrl || '').match(/[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/);
-  const q = at ? `${at[1]},${at[2]}` : it.place;
-  return `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&hl=zh-TW&output=embed`;
-}
-function gmapRoute(stops) {
-  const names = stops.map(s => s.place);
-  if (names.length === 1) return gmapOpen(stops[0]);
-  const u = new URL('https://www.google.com/maps/dir/');
-  u.searchParams.set('api', '1');
-  u.searchParams.set('origin', names[0]);
-  u.searchParams.set('destination', names[names.length - 1]);
-  if (names.length > 2) u.searchParams.set('waypoints', names.slice(1, -1).slice(0, 9).join('|'));
-  return u.toString();
-}
-
 function renderPlan() {
   const items = itemsOf('plan').filter(i => i.day === state.day)
     .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
-  const mapMode = state.planView === 'map';
   $('#view').innerHTML = `
     ${dayStrip()}
     <section>
-      <div class="segmented">
-        <button data-pv="list" class="${mapMode ? '' : 'active'}">清單</button>
-        <button data-pv="map" class="${mapMode ? 'active' : ''}">地圖</button>
-      </div>
-      ${mapMode ? (() => {
-        const stops = items.filter(x => x.place);
-        if (!stops.length) return '<p class="hint">行程填上「地點」就會出現在 Google 地圖上</p>';
-        const cur = stops.find(x => x.id === state.mapStop) || stops[0];
-        state.mapStop = cur.id;
-        return `
-          <div class="gmap"><iframe src="${esc(gmapEmbed(cur))}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Google 地圖"></iframe></div>
-          <p class="hint">點下面的行程切換地圖上的地點。位置不對的話，編輯行程貼上 Google 地圖的分享連結。</p>
-          <div class="row map-actions">
-            <a class="btn primary" target="_blank" rel="noopener" href="${esc(gmapRoute(stops))}">🧭 在 Google 地圖開啟今天路線</a>
-            <a class="btn" target="_blank" rel="noopener" href="${esc(gmapOpen(cur))}">開啟「${esc(cur.title)}」</a>
-          </div>`;
-      })() : ''}
       ${items.length ? '' : '<p class="empty">這天還沒有行程</p>'}
-      <ol class="timeline ${mapMode ? 'numbered' : ''}">
+      <ol class="timeline">
         ${items.map(it => `
           <li data-id="${it.id}">
             <time>${esc(it.time) || '—'}</time>
-            ${mapMode ? `<span class="num ${it.id === state.mapStop ? 'on' : ''}">${items.filter(x => x.place).indexOf(it) + 1 || ''}</span>` : ''}
             <div>
               <strong>${esc(it.title)}</strong>
               ${it.place ? `<a class="place" target="_blank" rel="noopener" href="${esc(gmapOpen(it))}">📍 ${esc(it.place)}${isUrl(it.mapUrl) ? ' 🔗' : ''}</a>` : ''}
@@ -340,16 +305,16 @@ function renderPlan() {
       <div class="row">
         <button class="primary" id="addPlan">＋ 新增行程</button>
         <button id="importPlan">✨ 從檔案 / 圖片匯入</button>
+        <button id="exportMyMaps">🗺 存到 Google 我的地圖</button>
       </div>
     </section>`;
   bindDayStrip();
-  document.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { state.planView = b.dataset.pv; render(); });
   $('#importPlan').onclick = importPlanDialog;
+  $('#exportMyMaps').onclick = myMapsDialog;
   $('#addPlan').onclick = () => editPlan({ kind: 'plan', created: Date.now(), day: state.day, time: '', title: '', place: '', note: '' }, true);
   document.querySelectorAll('.timeline li').forEach(li => li.onclick = e => {
     if (e.target.closest('a')) return;
     const it = state.data.items.find(x => x.id === li.dataset.id);
-    if (mapMode && it.place && state.mapStop !== it.id) { state.mapStop = it.id; render(); return; }
     editPlan(it, false);
   });
 }
@@ -744,6 +709,52 @@ async function shrink(file, maxSide = 1400) {
   } while (out.length > 700_000 && max > 300);
   URL.revokeObjectURL(img.src);
   return out;
+}
+
+/* ---------- 匯出到 Google 我的地圖 ---------- */
+// 我的地圖可以匯入 CSV，並自己用「地點」欄位找位置，所以不需要座標
+function myMapsCsv() {
+  const days = dateList(info().start, info().end);
+  const stops = itemsOf('plan').filter(i => i.place)
+    .sort((a, b) => a.day.localeCompare(b.day) || (a.time || '99').localeCompare(b.time || '99'));
+  const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['名稱', '地點', '天數', '日期', '時間', '備註', 'Google 地圖連結']];
+  for (const it of stops) {
+    const at = (it.mapUrl || '').match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    rows.push([it.title, at ? `${at[1]},${at[2]}` : it.place, `Day ${days.indexOf(it.day) + 1}`, it.day, it.time, it.note, isUrl(it.mapUrl) ? it.mapUrl : '']);
+  }
+  return { csv: '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'), count: stops.length };
+}
+
+function myMapsDialog() {
+  const { count } = myMapsCsv();
+  openDialog({
+    title: '存到 Google 我的地圖',
+    okText: '關閉',
+    body: count ? `
+      <p>會把這趟旅行 <b>${count} 個有填地點的行程</b>做成一張你自己的 Google 地圖，手機的 Google 地圖 App 也看得到。</p>
+      <button type="button" class="primary" id="dlCsv">① 下載景點檔（CSV）</button>
+      <ol class="steps">
+        <li>② 打開 <a href="https://www.google.com/maps/d/" target="_blank" rel="noopener">Google 我的地圖</a>，按「建立新地圖」，名稱改成「${esc(info().name)}」。</li>
+        <li>③ 在「未命名的圖層」下按「匯入」，選剛剛下載的檔案。</li>
+        <li>④ 問「選擇放置地標的欄位」時勾 <b>地點</b>；問「地標標題」時選 <b>名稱</b>，按完成。</li>
+        <li>⑤ 想用顏色分每一天：按圖層的「統一樣式」→「依據資料欄位設定樣式」選 <b>天數</b>。</li>
+      </ol>
+      <p class="hint">之後在手機 Google 地圖 →「你的地圖」或「已儲存」→「地圖」就能看到。行程有更新時重新匯出、匯入一次即可。</p>`
+      : '<p>還沒有填「地點」的行程。先在行程裡填上地點再匯出。</p>',
+  });
+  const dl = $('#dlCsv');
+  if (dl) dl.onclick = () => {
+    const blob = new Blob([myMapsCsv().csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `trip-places-${info().start}.csv`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已下載，接著到 Google 我的地圖匯入');
+  };
 }
 
 /* ---------- AI 匯入行程 ---------- */

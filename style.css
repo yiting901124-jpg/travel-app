@@ -233,3 +233,5 @@ cite { display: block; margin-top: 6px; color: var(--muted); font-size: .8rem; f
 a.btn { text-decoration: none; display: inline-block; font-size: .9rem; }
 a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .timeline .num.on { background: #dc2626; transform: scale(1.15); }
+.steps { margin: 4px 0; padding-left: 4px; list-style: none; display: grid; gap: 8px; line-height: 1.5; color: var(--ink); }
+.steps a { color: var(--accent); }
