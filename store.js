@@ -3,14 +3,14 @@ import {
   initializeApp, getAuth, signInAnonymously, onAuthStateChanged, connectAuthEmulator,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
   doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, arrayUnion, getDocs,
-  getAI, getGenerativeModel, GoogleAIBackend, Schema, initializeAppCheck, ReCaptchaEnterpriseProvider,
+  getAI, getGenerativeModel, GoogleAIBackend, Schema, initializeAppCheck, ReCaptchaEnterpriseProvider, getAppCheckToken,
 } from './vendor/firebase.js';
 import { firebaseConfig, recaptchaSiteKey } from './firebase-config.js';
 
 export const configured = firebaseConfig.apiKey && firebaseConfig.apiKey !== 'REPLACE_ME';
 const useEmulator = new URLSearchParams(location.search).has('emulator');
 
-let db, auth, firebaseApp;
+let db, auth, firebaseApp, appCheck;
 
 export async function init() {
   const config = useEmulator ? { apiKey: 'demo', projectId: 'demo-travel', authDomain: 'localhost', appId: '1:0:web:0' } : firebaseConfig;
@@ -18,7 +18,7 @@ export async function init() {
   // App Check：證明請求來自這個網站，避免 AI 額度被盜用。填了 reCAPTCHA 金鑰才啟用
   if (recaptchaSiteKey && !useEmulator) {
     try {
-      initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
+      appCheck = initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
     } catch (e) { console.warn('App Check', e); }
   }
   auth = getAuth(app);
@@ -121,7 +121,17 @@ const itinerarySchema = Schema.object({
   },
 });
 
-export async function aiItinerary({ text, files, start, end }) {
+const withTimeout = (promise, ms, msg) => Promise.race([
+  promise, new Promise((_, reject) => setTimeout(() => reject(new Error(msg)), ms)),
+]);
+
+export async function aiItinerary({ text, files, start, end, onStep = () => {} }) {
+  if (appCheck) {
+    onStep('正在驗證網站身分…');
+    const res = await withTimeout(getAppCheckToken(appCheck), 20000, 'App Check 驗證逾時（reCAPTCHA 沒有回應）');
+    if (res.error) throw new Error('App Check 驗證失敗：' + (res.error.code || res.error.message));
+  }
+  onStep('AI 正在讀取並整理行程，大約需要 10～30 秒…');
   const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
   const prompt = `你是旅遊行程整理助手。請從使用者提供的文字、圖片或檔案中，整理出逐日的行程項目。
 旅程日期是 ${start} 到 ${end}。
@@ -138,9 +148,9 @@ export async function aiItinerary({ text, files, start, end }) {
       model: name,
       generationConfig: { responseMimeType: 'application/json', responseSchema: itinerarySchema },
     });
-    try { result = await model.generateContent(parts); break; } catch (e) {
+    try { result = await model.generateContent(parts, { timeout: 60000 }); break; } catch (e) {
       lastErr = e;
-      if (!/\b(429|500|503)\b|overloaded|unavailable|not found for API version|404/i.test(String(e.message))) throw e;
+      if (!/\b(429|500|503)\b|overloaded|unavailable|not found for API version|404|abort|timeout/i.test(String(e.message))) throw e;
       console.warn(name, 'busy, trying next model', e.message);
     }
   }

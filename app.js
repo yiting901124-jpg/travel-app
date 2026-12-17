@@ -738,14 +738,17 @@ function importPlanDialog() {
           else text += '\n\n' + await f.text();
         }
       } catch (e) { console.error(e); return toast('讀取檔案失敗：' + e.message); }
-      showBusy('AI 正在讀取並整理行程，大約需要 10～30 秒…');
+      busyCancelled = false;
+      showBusy('準備中…');
       let items;
       try {
-        items = await store.aiItinerary({ text, files, start: info().start, end: info().end });
+        items = await store.aiItinerary({ text, files, start: info().start, end: info().end, onStep: m => { if (!busyCancelled) showBusy(m); } });
+        if (busyCancelled) return;
       } catch (e) {
         console.error(e);
+        if (busyCancelled) return;
         hideBusy();
-        return toast('整理失敗：' + (/api-not-enabled|PERMISSION_DENIED|403/.test(String(e)) ? 'Firebase 的 AI Logic 還沒啟用' : /429|overloaded|quota/i.test(String(e)) ? 'AI 目前忙線中，請過一分鐘再試' : /App Check/i.test(String(e)) ? 'Firebase 開啟了 App Check 強制驗證，請到 App Check 關閉 AI Logic 的「強制執行」' : (String(e.message).match(/\[\d{3} ?\][^.(]*/)?.[0] || e.code || e.message)));
+        return toast('整理失敗：' + (/api-not-enabled|PERMISSION_DENIED|403/.test(String(e)) ? 'Firebase 的 AI Logic 還沒啟用' : /429|overloaded|quota|abort|timeout/i.test(String(e)) ? 'AI 目前忙線或回應太慢，請過一分鐘再試' : /App Check/i.test(String(e)) ? String(e.message) : (String(e.message).match(/\[\d{3} ?\][^.(]*/)?.[0] || e.code || e.message)));
       }
       hideBusy();
       if (!items.length) return toast('沒有找到行程內容，換個檔案或貼文字試試');
@@ -754,10 +757,12 @@ function importPlanDialog() {
   });
 }
 
+let busyCancelled = false;
 function showBusy(msg) {
   let el = $('#busy');
   if (!el) { el = document.createElement('div'); el.id = 'busy'; document.body.append(el); }
-  el.innerHTML = `<div><span class="spinner"></span><p>${esc(msg)}</p></div>`;
+  el.innerHTML = `<div><span class="spinner"></span><p>${esc(msg)}</p><button type="button" id="busyCancel">取消</button></div>`;
+  $('#busyCancel').onclick = () => { busyCancelled = true; hideBusy(); };
   el.hidden = false;
 }
 function hideBusy() { const el = $('#busy'); if (el) el.hidden = true; }
