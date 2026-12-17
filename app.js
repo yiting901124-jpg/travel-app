@@ -128,6 +128,7 @@ function newTrip() {
         names.map(n => ({ kind: 'pack', name: n, category, done: false, who: '', created: Date.now() + order++ })));
       try {
         const id = await store.createTrip(t, items);
+        resolveDest(id, t.destName);
         local.setMe(id, name);
         local.remember(id, t.name, t.start, t.end);
         go(id);
@@ -143,13 +144,14 @@ function tripFields(t) {
       <label>出發日<input type="date" name="start" required value="${esc(t.start)}" /></label>
       <label>回程日<input type="date" name="end" required value="${esc(t.end)}" /></label>
     </div>
+    <label>目的地（城市或國家，讓地圖找對地方）<input name="destName" value="${esc(t.destName || '')}" placeholder="例如：日本名古屋" /></label>
     <label>主要幣別（分帳、結清用這個幣別算）<select name="currency">${CURRENCIES.map(c =>
       `<option ${c === (t.currency || 'TWD').toUpperCase() ? 'selected' : ''}>${c}</option>`).join('')}</select></label>`;
 }
 function readTripFields(fd) {
   const start = fd.get('start');
   const end = fd.get('end') < start ? start : fd.get('end');
-  return { name: fd.get('name').trim(), start, end, currency: fd.get('currency').trim().toUpperCase() };
+  return { name: fd.get('name').trim(), start, end, currency: fd.get('currency').trim().toUpperCase(), destName: (fd.get('destName') || '').trim() };
 }
 
 /* ---------- 打開旅程 ---------- */
@@ -258,6 +260,7 @@ function editTrip() {
       data.members = [...new Set(fd.get('members').split('\n').map(s => s.trim()).filter(Boolean))];
       if (!data.members.length) data.members = t.members;
       await safely(store.updateTrip(state.id, data));
+      if (data.destName !== (t.destName || '')) resolveDest(state.id, data.destName);
     },
   });
   $('#switchMe').onclick = () => { $('#dialog').close('cancel'); local.setMe(state.id, ''); askWhoAmI(); };
@@ -816,14 +819,48 @@ function loadLeaflet() {
 }
 
 const geocoding = new Set();
+const toRad = d => d * Math.PI / 180;
+function distKm(a, b) {
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const median = arr => { const s = [...arr].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+// 旅程的「中心點」：其他已定位行程的中位數；都還沒有時用旅程設定的目的地
+function tripCenter(excludeId) {
+  const pts = itemsOf('plan').filter(i => typeof i.lat === 'number' && i.id !== excludeId);
+  if (pts.length) return { lat: median(pts.map(p => p.lat)), lng: median(pts.map(p => p.lng)) };
+  const d = info().dest;
+  return d && typeof d.lat === 'number' ? d : null;
+}
+
+async function searchPlace(q, ref) {
+  let url = `https://nominatim.openstreetmap.org/search?format=json&limit=8&accept-language=zh-TW&q=${encodeURIComponent(q)}`;
+  if (ref) url += `&viewbox=${ref.lng - 1.5},${ref.lat + 1.5},${ref.lng + 1.5},${ref.lat - 1.5}`;
+  const hits = (await (await fetch(url)).json()).map(h => ({ lat: Number(h.lat), lng: Number(h.lon) }));
+  // 同名地點很多時（例如「大須」「本町」），選離這趟旅程最近的那個
+  if (ref) hits.sort((a, b) => distKm(ref, a) - distKm(ref, b));
+  return hits[0] || null;
+}
+
 async function geocode(item) {
   if (geocoding.has(item.id)) return;
   geocoding.add(item.id);
   try {
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=zh-TW&q=${encodeURIComponent(item.place)}`);
-    const [hit] = await res.json();
-    await store.patchItem(state.id, item.id, hit ? { lat: Number(hit.lat), lng: Number(hit.lon) } : { lat: false, lng: false });
+    const hit = await searchPlace(item.place, tripCenter(item.id));
+    await store.patchItem(state.id, item.id, hit ? { lat: hit.lat, lng: hit.lng, manual: false } : { lat: false, lng: false });
   } catch (e) { console.warn('geocode failed', e); }
+  geocoding.delete(item.id);
+}
+
+let fixingId = null;
+
+async function resolveDest(tripId, name) {
+  try {
+    const hit = name ? await searchPlace(name, null) : null;
+    await store.updateTrip(tripId, { dest: hit });
+  } catch (e) { console.warn('dest geocode failed', e); }
 }
 
 async function drawMap(items) {
@@ -838,19 +875,57 @@ async function drawMap(items) {
   const located = items.filter(i => typeof i.lat === 'number');
   const missing = items.filter(i => i.lat == null);
   const notFound = items.filter(i => i.lat === false);
-  const pts = located.map(i => [i.lat, i.lng]);
+  // 離其他行程超過 500 公里的點，很可能找錯同名地點
+  const suspect = located.filter(i => {
+    if (i.manual) return false;
+    const c = tripCenter(i.id);
+    return c && itemsOf('plan').filter(x => typeof x.lat === 'number' && x.id !== i.id).length >= 2 && distKm(c, i) > 500;
+  });
+  const good = located.filter(i => !suspect.includes(i));
   located.forEach(i => {
     const n = items.indexOf(i) + 1;
-    L.marker([i.lat, i.lng], { icon: L.divIcon({ className: 'pin', html: `<span>${n}</span>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
-      .addTo(map).bindPopup(`<b>${esc(i.title)}</b><br>${esc(i.time || '')} ${esc(i.place)}`);
+    L.marker([i.lat, i.lng], { icon: L.divIcon({ className: 'pin' + (suspect.includes(i) ? ' suspect' : ''), html: `<span>${n}</span>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
+      .addTo(map).bindPopup(`<b>${esc(i.title)}</b><br>${esc(i.time || '')} ${esc(i.place)}<br><button class="link" data-fix="${i.id}">位置不對？手動修正</button>`);
   });
+  const pts = good.map(i => [i.lat, i.lng]);
   if (pts.length > 1) L.polyline(pts, { color: '#0f766e', weight: 3, dashArray: '6 6' }).addTo(map);
-  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); else map.setView([23.7, 121], 6);
+  const center = tripCenter();
+  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+  else if (center) map.setView([center.lat, center.lng], 11);
+  else map.setView([23.7, 121], 6);
+
   const hint = [];
+  if (fixingId) hint.push(`<b>請在地圖上點「${esc(state.data.items.find(x => x.id === fixingId)?.title || '')}」的正確位置</b> <button class="link" id="cancelFix">取消</button>`);
   if (missing.length) hint.push(`正在找 ${missing.length} 個地點的位置…`);
-  if (notFound.length) hint.push(`找不到：${notFound.map(i => esc(i.place)).join('、')}（可把地點寫得更完整，例如加上城市名）`);
+  if (suspect.length) hint.push(`⚠️ ${suspect.map(i => esc(i.place)).join('、')} 離其他行程很遠，可能找錯了。<button class="link" id="refind">重新找</button>，或點那個圖釘手動修正。`);
+  const unfound = notFound.filter(i => i.id !== fixingId);
+  if (unfound.length) hint.push(`找不到：${unfound.map(i => `${esc(i.place)} <button class="link" data-fix="${i.id}">在地圖上指定</button>`).join('、')}`);
   if (!items.length) hint.push('行程填上「地點」就會出現在地圖上');
   $('#mapHint').innerHTML = hint.join('<br>');
+
+  const startFix = id => { fixingId = id; map.closePopup(); render(); };
+  el.addEventListener('click', e => { const b = e.target.closest('[data-fix]'); if (b) startFix(b.dataset.fix); });
+  $('#mapHint').querySelectorAll('[data-fix]').forEach(b => b.onclick = () => startFix(b.dataset.fix));
+  const cancel = $('#cancelFix'); if (cancel) cancel.onclick = () => { fixingId = null; render(); };
+  const refind = $('#refind');
+  if (refind) refind.onclick = async () => {
+    refind.disabled = true;
+    for (const i of suspect) {
+      const hit = await searchPlace(i.place, tripCenter(i.id)).catch(() => null);
+      if (hit) await safely(store.patchItem(state.id, i.id, { lat: hit.lat, lng: hit.lng, manual: distKm(tripCenter(i.id), hit) <= 500 }));
+      await new Promise(r => setTimeout(r, 1100));
+    }
+    toast('已重新找位置，還是不對的話可以點圖釘手動修正');
+  };
+  if (fixingId) {
+    el.classList.add('fixing');
+    map.on('click', async ev => {
+      const id = fixingId;
+      fixingId = null;
+      await safely(store.patchItem(state.id, id, { lat: ev.latlng.lat, lng: ev.latlng.lng, manual: true }));
+      toast('位置已更新');
+    });
+  }
   // 依序查位置（免費服務限制每秒 1 次），查到後資料更新會自動重畫
   for (const i of missing) { await geocode(i); await new Promise(r => setTimeout(r, 1100)); }
 }
