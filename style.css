@@ -260,3 +260,15 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 .sched { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .sched small { color: var(--muted); font-size: .75rem; margin-left: 6px; }
 .sched li.leg a { margin-left: 16px; }
+
+/* 手繪風格圖示 */
+.ico { width: 1.15em; height: 1.15em; vertical-align: -.2em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; overflow: visible; flex: 0 0 auto; }
+.ico .sk { opacity: .35; stroke-width: 1.1; }
+.tabbar button .ico { width: 26px; height: 26px; margin: 0 auto; stroke-width: 1.7; }
+.tabbar button.active .ico { stroke-width: 2.1; }
+.icon-btn .ico { width: 24px; height: 24px; vertical-align: middle; }
+.icon-btn.small .ico { width: 18px; height: 18px; }
+.icon-btn.share { display: inline-flex; align-items: center; gap: 4px; }
+.icon-btn.share .ico { width: 17px; height: 17px; }
+.b-icon .ico { width: 30px; height: 30px; color: var(--accent); }
+.account .avatar .ico { width: 22px; height: 22px; color: var(--accent); }

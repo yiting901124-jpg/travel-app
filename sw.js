@@ -1,7 +1,7 @@
 // 讓網站在沒有網路時也能打開（資料本身由 Firestore 的離線快取提供）
-const CACHE = 'travel-v10';
+const CACHE = 'travel-v11';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'firebase-config.js', 'vendor/firebase.js',
-  'manifest.webmanifest', 'icon.svg'];
+  'manifest.webmanifest', 'icon.svg', 'icons.js', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

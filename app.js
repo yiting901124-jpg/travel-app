@@ -1,4 +1,5 @@
 import * as store from './store.js';
+import { ico, ROUGH_DEFS } from './icons.js';
 
 /* ---------- 小工具 ---------- */
 const $ = sel => document.querySelector(sel);
@@ -151,11 +152,11 @@ function showHome() {
     <section class="home">
       <div class="card account">
         ${acct ? `
-          ${acct.photo ? `<img src="${esc(acct.photo)}" alt="" referrerpolicy="no-referrer" />` : '<span class="avatar">👤</span>'}
+          ${acct.photo ? `<img src="${esc(acct.photo)}" alt="" referrerpolicy="no-referrer" />` : `<span class="avatar">${ico('person')}</span>`}
           <div><strong>${esc(acct.name || 'Google 帳號')}</strong><small>${esc(acct.email)} · 旅程會同步到這個帳號</small></div>
           <button class="link" id="signOutBtn">登出</button>`
         : `
-          <span class="avatar">👤</span>
+          <span class="avatar">${ico('person')}</span>
           <div><strong>尚未登入</strong><small>登入 Google 後，換手機也能找回你的旅程</small></div>
           <button class="primary" id="signInBtn">用 Google 登入</button>`}
       </div>
@@ -361,18 +362,18 @@ function renderPlan() {
             <time>${esc(it.time) || '—'}</time>
             <div>
               <strong>${esc(it.title)}</strong>${it.stay ? `<small class="stay">停留 ${fmtMin(it.stay)}</small>` : ''}
-              ${it.place ? `<a class="place" target="_blank" rel="noopener" href="${esc(gmapOpen(it))}">📍 ${esc(it.place)}${isUrl(it.mapUrl) ? ' 🔗' : ''}</a>` : ''}
+              ${it.place ? `<a class="place" target="_blank" rel="noopener" href="${esc(gmapOpen(it))}">${ico('pin')} ${esc(it.place)}${isUrl(it.mapUrl) ? ' ' + ico('link') : ''}</a>` : ''}
               ${it.note ? `<p>${esc(it.note)}</p>` : ''}
             </div>
           </li>
           ${it.leg && it.place && items.slice(items.indexOf(it) + 1).find(x => x.place) ? `
-          <li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(it, items.slice(items.indexOf(it) + 1).find(x => x.place), it.leg.mode))}">${LEG_ICON[it.leg.mode] || '🚃'} ${esc(it.leg.how || '')}${it.leg.how ? '' : `約 ${fmtMin(it.leg.minutes)}`} ›</a></li>` : ''}`).join('')}
+          <li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(it, items.slice(items.indexOf(it) + 1).find(x => x.place), it.leg.mode))}">${ico(LEG_ICON[it.leg.mode] || 'train')} ${esc(it.leg.how || '')}${it.leg.how ? '' : `約 ${fmtMin(it.leg.minutes)}`} ›</a></li>` : ''}`).join('')}
       </ol>
       <div class="row">
         <button class="primary" id="addPlan">＋ 新增行程</button>
-        ${items.filter(x => x.place).length ? '<button id="schedule">🕒 排時間＋交通</button>' : ''}
-        <button id="importPlan">✨ 從檔案 / 圖片匯入</button>
-        <button id="exportMyMaps">🗺 存到 Google 我的地圖</button>
+        ${items.filter(x => x.place).length ? `<button id="schedule">${ico('clock')} 排時間＋交通</button>` : ''}
+        <button id="importPlan">${ico('sparkle')} 從檔案 / 圖片匯入</button>
+        <button id="exportMyMaps">${ico('map')} 存到 Google 我的地圖</button>
       </div>
     </section>`;
   bindDayStrip();
@@ -500,7 +501,7 @@ function renderMoney() {
       <h3>怎麼結清</h3>
       ${transfers.length ? `<ul class="transfers">${transfers.map(x =>
         `<li><b>${esc(x.from)}</b> 付給 <b>${esc(x.to)}</b> <span>${money(x.amount, t.currency)}</span></li>`).join('')}</ul>`
-        : '<p class="empty small">目前大家都打平了 🎉</p>'}
+        : '<p class="empty small">目前大家都打平了 ' + ico('party') + '</p>'}
 
       <h3>明細</h3>
       ${list.length ? '' : '<p class="empty small">還沒有花費</p>'}
@@ -654,7 +655,7 @@ function renderPack() {
           <li class="${p.done ? 'done' : ''}">
             <label><input type="checkbox" data-id="${p.id}" ${p.done ? 'checked' : ''} /><span>${esc(p.name)}</span>
             ${p.who && !mine ? `<small class="who">${esc(p.who)}</small>` : ''}</label>
-            <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">✎</button>
+            <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">${ico('edit')}</button>
           </li>`).join('')}
         </ul>`).join('')}
       <div class="row">
@@ -707,7 +708,7 @@ function renderDiary() {
   $('#view').innerHTML = `
     ${dayStrip()}
     <section>
-      <button class="recap-btn" id="openRecap">📖 看整趟旅程回顧</button>
+      <button class="recap-btn" id="openRecap">${ico('book')} 看整趟旅程回顧</button>
       ${others.map(([who, e]) => `
         <div class="card diary-other"><small>${esc(who)}</small><p>${esc(e.text)}</p></div>`).join('')}
       <label class="diary-label">${esc(me())} 的日記
@@ -717,7 +718,7 @@ function renderDiary() {
         ${photos.map(p => `
           <figure>
             <img src="${p.src}" alt="" loading="lazy" />
-            <button class="icon-btn small del" data-del="${p.id}" aria-label="刪除照片">✕</button>
+            <button class="icon-btn small del" data-del="${p.id}" aria-label="刪除照片">${ico('close')}</button>
             <input class="caption" data-cap="${p.id}" value="${esc(p.caption)}" placeholder="寫點說明…" />
             <small class="by">${esc(p.by)}</small>
           </figure>`).join('')}
@@ -780,7 +781,7 @@ async function shrink(file, maxSide = 1400) {
 }
 
 /* ---------- 排時間＋交通 ---------- */
-const LEG_ICON = { transit: '🚃', driving: '🚗', walking: '🚶' };
+const LEG_ICON = { transit: 'train', driving: 'car', walking: 'walk' };
 const fmtMin = m => (m >= 60 ? `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ''}` : `${m} 分`);
 const toMin = t => { const [h, m] = (t || '').split(':').map(Number); return h * 60 + (m || 0); };
 const toTime = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -798,14 +799,14 @@ function scheduleDialog(items) {
   const list = items.slice();
   const firstTime = list.find(i => i.time)?.time || '09:00';
   openDialog({
-    title: `🕒 ${fmtDay(state.day)} 排時間`,
+    title: `${fmtDay(state.day)} 排時間`,
     okText: '估算交通並排時間',
     body: `
       <p class="hint">每個地方想待多久？已經填過的會沿用。接著 AI 會估算景點之間的交通，幫你排出每一站的時間，套用前可以先看。</p>
       <div class="grid2">
         <label>出發時間<input type="time" name="startAt" value="${esc(firstTime)}" required /></label>
         <label>交通方式<select name="mode">
-          <option value="transit">🚃 大眾運輸</option><option value="driving">🚗 開車</option><option value="walking">🚶 步行</option>
+          <option value="transit">大眾運輸</option><option value="driving">開車</option><option value="walking">步行</option>
         </select></label>
       </div>
       <div class="stay-list">${list.map((it, i) => `
@@ -862,7 +863,7 @@ function previewSchedule(plan) {
       <p class="hint">交通時間是 AI 估的，點路線可以在 Google 地圖看實際班次。</p>
       <ol class="sched">${plan.map((p, i) => `
         <li><b>${p.time}</b> ${esc(p.it.title)} <small>停留 ${fmtMin(p.stay)}</small></li>
-        ${p.leg ? `<li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(p.it, plan.slice(i + 1).find(x => x.it.place).it, p.leg.mode))}">${LEG_ICON[p.leg.mode]} ${esc(p.leg.how || '')}（約 ${fmtMin(p.leg.minutes)}）›</a></li>` : ''}`).join('')}
+        ${p.leg ? `<li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(p.it, plan.slice(i + 1).find(x => x.it.place).it, p.leg.mode))}">${ico(LEG_ICON[p.leg.mode] || 'train')} ${esc(p.leg.how || '')}（約 ${fmtMin(p.leg.minutes)}）›</a></li>` : ''}`).join('')}
       </ol>`,
     onOk: async () => {
       await Promise.all(plan.map(p => safely(store.patchItem(state.id, p.it.id, { time: p.time, stay: p.stay, leg: p.leg }))));
@@ -927,7 +928,7 @@ const fileToBase64 = file => new Promise((resolve, reject) => {
 
 function importPlanDialog() {
   openDialog({
-    title: '✨ 自動產生行程',
+    title: '自動產生行程',
     okText: '開始整理',
     body: `
       <p class="hint">上傳行程表的截圖、照片、PDF 或文字檔，或直接貼上整趟旅行的行程文字，AI 會自動分配到每一天。匯入前可以先檢查。</p>
@@ -1068,7 +1069,7 @@ function previewImport(items) {
         <h4>${days.includes(g) ? `Day ${days.indexOf(g) + 1} · ${fmtDay(g)}` : `${esc(g) || '沒有日期'}（不在旅程日期內，預設不加入）`}</h4>
         ${sorted.map((it, i) => it.day === g || (!it.day && !g) ? `
           <label class="check import-item"><input type="checkbox" name="pick" value="${i}" ${days.includes(it.day) ? 'checked' : ''} />
-            <span><b>${esc(it.time) || '—'}</b> ${esc(it.title)}${it.place ? `<small>📍 ${esc(it.place)}</small>` : ''}${it.note ? `<small>${esc(it.note)}</small>` : ''}</span></label>` : '').join('')}`).join('')}
+            <span><b>${esc(it.time) || '—'}</b> ${esc(it.title)}${it.place ? `<small>${ico('pin')} ${esc(it.place)}</small>` : ''}${it.note ? `<small>${esc(it.note)}</small>` : ''}</span></label>` : '').join('')}`).join('')}
       </div>`,
     onOk: async fd => {
       const picks = fd.getAll('pick').map(Number);
@@ -1090,7 +1091,7 @@ function previewImport(items) {
 }
 
 /* ---------- 訂位資訊卡 ---------- */
-const BOOK_TYPES = { flight: ['✈️', '機票'], hotel: ['🏨', '住宿'], car: ['🚗', '租車'], train: ['🚄', '交通'], ticket: ['🎟', '門票 / 活動'], other: ['📌', '其他'] };
+const BOOK_TYPES = { flight: ['plane', '機票'], hotel: ['hotel', '住宿'], car: ['car', '租車'], train: ['train', '交通'], ticket: ['ticket', '門票 / 活動'], other: ['flag', '其他'] };
 
 function renderBookings() {
   const list = itemsOf('booking').sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || (a.time || '').localeCompare(b.time || ''));
@@ -1102,11 +1103,11 @@ function renderBookings() {
         const [icon, label] = BOOK_TYPES[b.type] || BOOK_TYPES.other;
         return `
         <article class="card booking" data-id="${b.id}">
-          <header><span class="b-icon">${icon}</span><div><small>${label}${b.date ? ' · ' + fmtDay(b.date) : ''}${b.time ? ' ' + esc(b.time) : ''}${b.endDate ? ' → ' + fmtDay(b.endDate) : ''}</small>
-            <strong>${esc(b.title)}</strong></div><button class="icon-btn small" data-edit="${b.id}" aria-label="編輯">✎</button></header>
+          <header><span class="b-icon">${ico(icon)}</span><div><small>${label}${b.date ? ' · ' + fmtDay(b.date) : ''}${b.time ? ' ' + esc(b.time) : ''}${b.endDate ? ' → ' + fmtDay(b.endDate) : ''}</small>
+            <strong>${esc(b.title)}</strong></div><button class="icon-btn small" data-edit="${b.id}" aria-label="編輯">${ico('edit')}</button></header>
           ${b.code ? `<div class="code"><small>確認碼</small><span>${esc(b.code)}</span><button class="link" data-copy="${esc(b.code)}">複製</button></div>` : ''}
-          ${b.address ? `<a class="place" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address)}">📍 ${esc(b.address)}</a>` : ''}
-          ${b.phone ? `<a class="place" href="tel:${esc(b.phone)}">📞 ${esc(b.phone)}</a>` : ''}
+          ${b.address ? `<a class="place" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address)}">${ico('pin')} ${esc(b.address)}</a>` : ''}
+          ${b.phone ? `<a class="place" href="tel:${esc(b.phone)}">${ico('phone')} ${esc(b.phone)}</a>` : ''}
           ${b.note ? `<p>${esc(b.note)}</p>` : ''}
         </article>`;
       }).join('')}</div>
@@ -1124,7 +1125,7 @@ function editBooking(b, isNew) {
     title: isNew ? '新增訂位' : '編輯訂位',
     body: `
       <label>類型<select name="type">${Object.entries(BOOK_TYPES).map(([k, [i, l]]) =>
-        `<option value="${k}" ${k === b.type ? 'selected' : ''}>${i} ${l}</option>`).join('')}</select></label>
+        `<option value="${k}" ${k === b.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>名稱<input name="title" required value="${esc(b.title)}" placeholder="例如：長榮 BR198 台北→東京、新宿華盛頓飯店" /></label>
       <div class="grid2">
         <label>日期 / 入住<input type="date" name="date" value="${esc(b.date)}" /></label>
@@ -1229,3 +1230,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   window.addEventListener('hashchange', route);
   if (/[tr]=/.test(location.hash)) route(); else showHome();
 })();
+
+document.body.insertAdjacentHTML('afterbegin', ROUGH_DEFS);
+document.querySelectorAll('i[data-ico]').forEach(el => { el.outerHTML = ico(el.dataset.ico); });
