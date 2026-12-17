@@ -52,10 +52,10 @@ const local = {
 };
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
-const itemsOf = kind => state.data.items.filter(i => i.kind === kind);
+const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
 
 const DEFAULT_PACKING = {
   '證件': ['護照', '機票 / 車票', '信用卡', '現金', '旅遊保險'],
@@ -123,8 +123,9 @@ function newTrip() {
       const t = readTripFields(fd);
       const name = fd.get('me').trim();
       t.members = [name];
+      let order = 0;
       const items = Object.entries(DEFAULT_PACKING).flatMap(([category, names]) =>
-        names.map(n => ({ kind: 'pack', name: n, category, done: false, who: '' })));
+        names.map(n => ({ kind: 'pack', name: n, category, done: false, who: '', created: Date.now() + order++ })));
       try {
         const id = await store.createTrip(t, items);
         local.setMe(id, name);
@@ -296,7 +297,7 @@ function renderPlan() {
       <button class="primary fab" id="addPlan">＋ 新增行程</button>
     </section>`;
   bindDayStrip();
-  $('#addPlan').onclick = () => editPlan({ kind: 'plan', day: state.day, time: '', title: '', place: '', note: '' }, true);
+  $('#addPlan').onclick = () => editPlan({ kind: 'plan', created: Date.now(), day: state.day, time: '', title: '', place: '', note: '' }, true);
   document.querySelectorAll('.timeline li').forEach(li => li.onclick = e => {
     if (e.target.closest('a')) return;
     editPlan(state.data.items.find(x => x.id === li.dataset.id), false);
@@ -467,23 +468,40 @@ function editExpense(e, isNew) {
 }
 
 /* ---------- 行李清單 ---------- */
+// 共用清單：owner 是空的；我的清單：owner 是自己的名字（每位旅伴各一份）
+const packOwner = () => (state.packView === 'mine' ? me() : '');
+const packList = () => itemsOf('pack').filter(p => (p.owner || '') === packOwner());
+
 function renderPack() {
-  const packing = itemsOf('pack');
+  const mine = state.packView === 'mine';
+  const packing = packList();
   const cats = [...new Set(packing.map(p => p.category))];
   const done = packing.filter(p => p.done).length;
   const pct = packing.length ? Math.round(done / packing.length * 100) : 0;
   $('#view').innerHTML = `
     <section>
+      <div class="segmented">
+        <button data-view="shared" class="${mine ? '' : 'active'}">共用清單</button>
+        <button data-view="mine" class="${mine ? 'active' : ''}">我的清單</button>
+      </div>
+      <p class="hint">${mine
+        ? `只有「${esc(me())}」會看到這份清單，其他旅伴各有自己的。`
+        : '全部旅伴一起看同一份，適合充電器、藥品等共用物品，可指定誰負責帶。'}</p>
+      ${mine && !packing.length ? `
+        <div class="card empty-pack">
+          <p>你的清單還是空的。</p>
+          <button class="primary" id="useTemplate">帶入常用物品</button>
+        </div>` : `
       <div class="card progress">
         <div><strong>${done} / ${packing.length}</strong> 已打包</div>
         <div class="bar"><span style="width:${pct}%"></span></div>
-      </div>
+      </div>`}
       ${cats.map(c => `
         <h3>${esc(c)}</h3>
         <ul class="pack">${packing.filter(p => p.category === c).map(p => `
           <li class="${p.done ? 'done' : ''}">
             <label><input type="checkbox" data-id="${p.id}" ${p.done ? 'checked' : ''} /><span>${esc(p.name)}</span>
-            ${p.who ? `<small class="who">${esc(p.who)}</small>` : ''}</label>
+            ${p.who && !mine ? `<small class="who">${esc(p.who)}</small>` : ''}</label>
             <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">✎</button>
           </li>`).join('')}
         </ul>`).join('')}
@@ -496,24 +514,34 @@ function renderPack() {
     cb.onchange = () => safely(store.patchItem(state.id, cb.dataset.id, { done: cb.checked })));
   document.querySelectorAll('.pack [data-edit]').forEach(b =>
     b.onclick = () => editPack(packing.find(p => p.id === b.dataset.edit), false));
-  $('#addPack').onclick = () => editPack({ kind: 'pack', name: '', category: cats[0] || '其他', done: false, who: '' }, true);
+  $('#addPack').onclick = () => editPack({ kind: 'pack', name: '', category: cats[0] || '其他', done: false, who: '', owner: packOwner(), created: Date.now() }, true);
+  document.querySelectorAll('.segmented button').forEach(b => b.onclick = () => { state.packView = b.dataset.view; render(); });
+  const tpl = $('#useTemplate');
+  if (tpl) tpl.onclick = async () => {
+    tpl.disabled = true;
+    const owner = me();
+    for (const [category, names] of Object.entries(DEFAULT_PACKING)) {
+      for (const name of names) await safely(store.putItem(state.id, { kind: 'pack', name, category, done: false, who: '', owner, created: Date.now() }));
+    }
+  };
   const reset = $('#resetPack');
   if (reset) reset.onclick = () => packing.filter(p => p.done).forEach(p => safely(store.patchItem(state.id, p.id, { done: false })));
 }
 
 function editPack(p, isNew) {
   const cats = [...new Set(itemsOf('pack').map(x => x.category))];
+  const personal = !!p.owner;
   openDialog({
     title: isNew ? '新增物品' : '編輯物品',
     body: `
       <label>物品<input name="name" required value="${esc(p.name)}" /></label>
       <label>分類<input name="category" list="catList" required value="${esc(p.category)}" />
         <datalist id="catList">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
-      <label>誰負責帶（共用物品可填）<select name="who"><option value="">—</option>${info().members.map(m =>
-        `<option ${m === p.who ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>`,
+      ${personal ? '' : `<label>誰負責帶<select name="who"><option value="">—</option>${info().members.map(m =>
+        `<option ${m === p.who ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>`}`,
     onDelete: isNew ? null : () => safely(store.removeItem(state.id, p.id)),
     onOk: fd => safely(store.putItem(state.id, {
-      ...p, name: fd.get('name').trim(), category: fd.get('category').trim(), who: fd.get('who'),
+      ...p, name: fd.get('name').trim(), category: fd.get('category').trim(), who: fd.get('who') || '',
     })),
   });
 }

@@ -154,3 +154,8 @@ code { background: var(--accent-soft); padding: 1px 6px; border-radius: 6px; }
 .chip { background: var(--accent-soft); padding: 6px 12px; border-radius: 999px; font-size: .9rem; border: 0; }
 .chip.add { background: none; border: 1px dashed var(--accent); color: var(--accent); cursor: pointer; }
 .members .hint { margin: 10px 0 0; }
+.segmented { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+.segmented button { flex: 1; border: 0; background: none; padding: 8px; border-radius: 999px; color: var(--muted); }
+.segmented button.active { background: var(--accent); color: #fff; font-weight: 600; }
+.empty-pack { text-align: center; }
+.empty-pack p { margin: 0 0 12px; color: var(--muted); }
