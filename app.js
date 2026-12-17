@@ -42,14 +42,65 @@ async function safely(promise) {
 const local = {
   trips() { return JSON.parse(localStorage.getItem('joinedTrips') || '[]'); },
   remember(id, name, start, end) {
-    const list = local.trips().filter(t => t.id !== id);
+    const old = local.trips();
+    const list = old.filter(t => t.id !== id);
     list.unshift({ id, name, start, end });
     localStorage.setItem('joinedTrips', JSON.stringify(list));
+    if (JSON.stringify(old) !== JSON.stringify(list)) syncProfile();
   },
-  forget(id) { localStorage.setItem('joinedTrips', JSON.stringify(local.trips().filter(t => t.id !== id))); },
+  forget(id) { localStorage.setItem('joinedTrips', JSON.stringify(local.trips().filter(t => t.id !== id))); syncProfile(); },
   me(id) { return localStorage.getItem('me:' + id) || ''; },
-  setMe(id, name) { localStorage.setItem('me:' + id, name); },
+  setMe(id, name) { localStorage.setItem('me:' + id, name); syncProfile(); },
+  names() {
+    return Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('me:')).map(k => [k.slice(3), localStorage.getItem(k)]));
+  },
+  clear() {
+    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips').forEach(k => localStorage.removeItem(k));
+  },
 };
+
+// 有登入 Google 時，把旅程列表和名字存到帳號（稍微延遲，合併連續的修改）
+let syncTimer;
+function syncProfile() {
+  if (!store.account()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => store.saveProfile({ trips: local.trips(), names: local.names() }).catch(e => console.warn('profile sync', e)), 800);
+}
+
+// 登入後：把帳號裡的資料和這支手機的資料合併
+async function pullProfile() {
+  const prof = await store.loadProfile();
+  if (!prof) return;
+  const mine = local.trips();
+  const merged = [...mine, ...(prof.trips || []).filter(t => !mine.some(m => m.id === t.id))];
+  localStorage.setItem('joinedTrips', JSON.stringify(merged));
+  for (const [id, name] of Object.entries(prof.names || {})) if (!local.me(id) && name) localStorage.setItem('me:' + id, name);
+  await store.saveProfile({ trips: local.trips(), names: local.names() });
+}
+
+async function signIn() {
+  try {
+    await store.googleSignIn();
+    await pullProfile();
+    toast('已登入，換手機用同一個 Google 帳號登入就能找回旅程');
+  } catch (e) {
+    console.error(e);
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+    const msg = e.code === 'auth/operation-not-allowed' ? 'Firebase 還沒開啟 Google 登入'
+      : e.code === 'auth/unauthorized-domain' ? '這個網址還沒加進 Firebase 的授權網域'
+      : e.code === 'auth/popup-blocked' ? '瀏覽器擋住了登入視窗，請允許彈出視窗後再試'
+      : (e.code || e.message);
+    toast('登入失敗：' + msg);
+  }
+  if (!state.id) showHome();
+}
+
+async function signOutGoogle() {
+  if (!confirm('登出後，這支手機上的旅程列表會清掉（旅程本身不會刪除，重新登入就會回來）。確定要登出嗎？')) return;
+  await store.googleSignOut();
+  local.clear();
+  showHome();
+}
 
 /* ---------- 狀態 ---------- */
 const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', readonly: false, unwatch: null, pendingRender: false };
@@ -95,8 +146,19 @@ function showHome() {
   $('#title').textContent = '旅行手帳';
   $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
   const trips = local.trips();
+  const acct = store.account();
   $('#view').innerHTML = `
     <section class="home">
+      <div class="card account">
+        ${acct ? `
+          ${acct.photo ? `<img src="${esc(acct.photo)}" alt="" referrerpolicy="no-referrer" />` : '<span class="avatar">👤</span>'}
+          <div><strong>${esc(acct.name || 'Google 帳號')}</strong><small>${esc(acct.email)} · 旅程會同步到這個帳號</small></div>
+          <button class="link" id="signOutBtn">登出</button>`
+        : `
+          <span class="avatar">👤</span>
+          <div><strong>尚未登入</strong><small>登入 Google 後，換手機也能找回你的旅程</small></div>
+          <button class="primary" id="signInBtn">用 Google 登入</button>`}
+      </div>
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
       <ul class="trip-list">
         ${trips.map(t => `
@@ -109,6 +171,8 @@ function showHome() {
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
   $('#newTrip').onclick = newTrip;
+  const si = $('#signInBtn'); if (si) si.onclick = signIn;
+  const so = $('#signOutBtn'); if (so) so.onclick = signOutGoogle;
 }
 
 function go(id) { location.hash = 't=' + id; }
@@ -983,6 +1047,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
     $('#view').innerHTML = `<section><p class="empty">連不上雲端資料庫：${esc(e.message)}</p></section>`;
     return;
   }
+  if (store.account()) await pullProfile().catch(e => console.warn('profile', e));
+  if (location.search.includes('emulator')) window.__test = { pullProfile, showHome, local };
   window.addEventListener('hashchange', route);
   if (/[tr]=/.test(location.hash)) route(); else showHome();
 })();

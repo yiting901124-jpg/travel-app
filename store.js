@@ -1,6 +1,7 @@
 // 雲端資料層：所有旅伴透過 Firestore 即時同步同一份旅程。
 import {
   initializeApp, getAuth, signInAnonymously, onAuthStateChanged, connectAuthEmulator,
+  GoogleAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
   doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, arrayUnion, getDocs,
   getAI, getGenerativeModel, GoogleAIBackend, Schema, initializeAppCheck, ReCaptchaEnterpriseProvider, getAppCheckToken,
@@ -157,4 +158,49 @@ export async function aiItinerary({ text, files, start, end, onStep = () => {} }
   if (!result) throw lastErr;
   const data = JSON.parse(result.response.text());
   return (data.items || []).filter(i => i.title);
+}
+
+// ---------- Google 登入：個人資料（旅程列表、我在每趟旅程的名字）跨裝置同步 ----------
+export function account() {
+  const u = auth.currentUser;
+  if (!u || u.isAnonymous) return null;
+  return { uid: u.uid, name: u.displayName || '', email: u.email || '', photo: u.photoURL || '' };
+}
+
+export async function googleSignIn() {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const user = auth.currentUser;
+  if (user && user.isAnonymous) {
+    try {
+      // 把目前的匿名身分升級成 Google 帳號，原本的資料都保留
+      await linkWithPopup(user, provider);
+      return account();
+    } catch (e) {
+      // 這個 Google 帳號以前在別的裝置登入過：直接切換過去
+      if (e.code === 'auth/credential-already-in-use' || e.code === 'auth/email-already-in-use') {
+        const cred = GoogleAuthProvider.credentialFromError(e);
+        if (cred) { await signInWithCredential(auth, cred); return account(); }
+      }
+      throw e;
+    }
+  }
+  await signInWithPopup(auth, provider);
+  return account();
+}
+
+export async function googleSignOut() {
+  await signOut(auth);
+  await signInAnonymously(auth);
+}
+
+const profileRef = () => doc(db, 'users', auth.currentUser.uid);
+export async function loadProfile() {
+  if (!account()) return null;
+  const snap = await getDoc(profileRef());
+  return snap.exists() ? snap.data() : { trips: [], names: {} };
+}
+export async function saveProfile(data) {
+  if (!account()) return;
+  await setDoc(profileRef(), { ...data, updated: Date.now() }, { merge: true });
 }

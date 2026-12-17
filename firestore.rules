@@ -3,6 +3,11 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // 旅程 ID 是隨機產生的長字串，等同一把鑰匙：拿到分享連結的人才能讀寫。
     // 不允許 list，所以沒人能列出所有旅程。
+    // 每個 Google 帳號自己的資料（旅程列表、在各旅程用的名字），只有本人能讀寫
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
     match /trips/{tripId} {
       allow get, create, update, delete: if request.auth != null;
 

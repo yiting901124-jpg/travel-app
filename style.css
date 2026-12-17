@@ -235,3 +235,10 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 .timeline .num.on { background: #dc2626; transform: scale(1.15); }
 .steps { margin: 4px 0; padding-left: 4px; list-style: none; display: grid; gap: 8px; line-height: 1.5; color: var(--ink); }
 .steps a { color: var(--accent); }
+
+/* 帳號 */
+.account { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.account img, .account .avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); font-size: 1.2rem; flex: 0 0 auto; }
+.account > div { flex: 1; display: grid; min-width: 0; }
+.account small { color: var(--muted); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; }
+.account button.primary { padding: 8px 12px; font-size: .85rem; white-space: nowrap; }
