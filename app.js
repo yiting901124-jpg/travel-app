@@ -303,11 +303,15 @@ function renderPlan() {
             </div>
           </li>`).join('')}
       </ol>
-      <button class="primary fab" id="addPlan">＋ 新增行程</button>
+      <div class="row">
+        <button class="primary" id="addPlan">＋ 新增行程</button>
+        <button id="importPlan">✨ 從檔案 / 圖片匯入</button>
+      </div>
     </section>`;
   bindDayStrip();
   document.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { state.planView = b.dataset.pv; render(); });
   if (mapMode) drawMap(items.filter(x => x.place));
+  $('#importPlan').onclick = importPlanDialog;
   $('#addPlan').onclick = () => editPlan({ kind: 'plan', created: Date.now(), day: state.day, time: '', title: '', place: '', note: '' }, true);
   document.querySelectorAll('.timeline li').forEach(li => li.onclick = e => {
     if (e.target.closest('a')) return;
@@ -687,13 +691,13 @@ function renderDiary() {
 }
 
 // 照片縮小後直接存進資料庫（每張要小於 1MB），免費方案就能用
-async function shrink(file) {
+async function shrink(file, maxSide = 1400) {
   const img = await new Promise((resolve, reject) => {
     const i = new Image();
     i.onload = () => resolve(i); i.onerror = reject;
     i.src = URL.createObjectURL(file);
   });
-  let max = 1400, quality = 0.8, out;
+  let max = maxSide, quality = 0.8, out;
   do {
     const s = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
@@ -704,6 +708,92 @@ async function shrink(file) {
   } while (out.length > 700_000 && max > 300);
   URL.revokeObjectURL(img.src);
   return out;
+}
+
+/* ---------- AI 匯入行程 ---------- */
+const fileToBase64 = file => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1]);
+  r.onerror = reject;
+  r.readAsDataURL(file);
+});
+
+function importPlanDialog() {
+  openDialog({
+    title: '✨ 自動產生行程',
+    okText: '開始整理',
+    body: `
+      <p class="hint">上傳行程表的截圖、照片、PDF 或文字檔，或直接貼上旅行社 / 部落格的行程文字，AI 會幫你整理成每天的行程。匯入前可以先檢查。</p>
+      <label>選擇檔案（可多選）<input type="file" name="files" multiple accept="image/*,application/pdf,.txt,.md,.csv,text/plain" /></label>
+      <label>或貼上文字<textarea name="text" rows="6" placeholder="例如：Day1 抵達成田機場 → 上野 → 阿美橫町…"></textarea></label>`,
+    onOk: async fd => {
+      const picked = fd.getAll('files').filter(f => f && f.size);
+      let text = (fd.get('text') || '').trim();
+      if (!picked.length && !text) return toast('請選擇檔案或貼上文字');
+      const files = [];
+      try {
+        for (const f of picked) {
+          if (f.type.startsWith('image/')) files.push({ mimeType: 'image/jpeg', data: (await shrink(f, 2000)).split(',')[1] });
+          else if (f.type === 'application/pdf') files.push({ mimeType: 'application/pdf', data: await fileToBase64(f) });
+          else text += '\n\n' + await f.text();
+        }
+      } catch (e) { console.error(e); return toast('讀取檔案失敗：' + e.message); }
+      showBusy('AI 正在讀取並整理行程，大約需要 10～30 秒…');
+      let items;
+      try {
+        items = await store.aiItinerary({ text, files, start: info().start, end: info().end });
+      } catch (e) {
+        console.error(e);
+        hideBusy();
+        return toast('整理失敗：' + (/api-not-enabled|PERMISSION_DENIED|403/.test(String(e)) ? 'Firebase 的 AI Logic 還沒啟用' : (e.code || e.message)));
+      }
+      hideBusy();
+      if (!items.length) return toast('沒有找到行程內容，換個檔案或貼文字試試');
+      previewImport(items);
+    },
+  });
+}
+
+function showBusy(msg) {
+  let el = $('#busy');
+  if (!el) { el = document.createElement('div'); el.id = 'busy'; document.body.append(el); }
+  el.innerHTML = `<div><span class="spinner"></span><p>${esc(msg)}</p></div>`;
+  el.hidden = false;
+}
+function hideBusy() { const el = $('#busy'); if (el) el.hidden = true; }
+
+function previewImport(items) {
+  const days = dateList(info().start, info().end);
+  const sorted = items.slice().sort((a, b) => (a.day || '').localeCompare(b.day || '') || (a.time || '99').localeCompare(b.time || '99'));
+  const groups = [...new Set(sorted.map(i => i.day || ''))];
+  openDialog({
+    title: `找到 ${items.length} 個行程`,
+    okText: '加入行程',
+    body: `
+      <p class="hint">取消勾選不要的項目。加入後還是可以逐筆修改。</p>
+      <div class="import-list">${groups.map(g => `
+        <h4>${days.includes(g) ? `Day ${days.indexOf(g) + 1} · ${fmtDay(g)}` : `${esc(g) || '沒有日期'}（不在旅程日期內，預設不加入）`}</h4>
+        ${sorted.map((it, i) => it.day === g || (!it.day && !g) ? `
+          <label class="check import-item"><input type="checkbox" name="pick" value="${i}" ${days.includes(it.day) ? 'checked' : ''} />
+            <span><b>${esc(it.time) || '—'}</b> ${esc(it.title)}${it.place ? `<small>📍 ${esc(it.place)}</small>` : ''}${it.note ? `<small>${esc(it.note)}</small>` : ''}</span></label>` : '').join('')}`).join('')}
+      </div>`,
+    onOk: async fd => {
+      const picks = fd.getAll('pick').map(Number);
+      const now = Date.now();
+      await Promise.all(picks.map((i, n) => {
+        const it = sorted[i];
+        return safely(store.putItem(state.id, {
+          kind: 'plan', created: now + n, day: days.includes(it.day) ? it.day : state.day,
+          time: /^\d{1,2}:\d{2}$/.test(it.time || '') ? it.time.padStart(5, '0') : '',
+          title: it.title.trim(), place: (it.place || '').trim(), note: (it.note || '').trim(),
+        }));
+      }));
+      const first = sorted[picks[0]];
+      if (first && days.includes(first.day)) state.day = first.day;
+      toast(`已加入 ${picks.length} 個行程`);
+      render();
+    },
+  });
 }
 
 /* ---------- 行程地圖（OpenStreetMap） ---------- */

@@ -3,17 +3,18 @@ import {
   initializeApp, getAuth, signInAnonymously, onAuthStateChanged, connectAuthEmulator,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
   doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, arrayUnion, getDocs,
+  getAI, getGenerativeModel, GoogleAIBackend, Schema,
 } from './vendor/firebase.js';
 import { firebaseConfig } from './firebase-config.js';
 
 export const configured = firebaseConfig.apiKey && firebaseConfig.apiKey !== 'REPLACE_ME';
 const useEmulator = new URLSearchParams(location.search).has('emulator');
 
-let db, auth;
+let db, auth, firebaseApp;
 
 export async function init() {
-  const config = useEmulator ? { apiKey: 'demo', projectId: 'demo-travel', authDomain: 'localhost' } : firebaseConfig;
-  const app = initializeApp(config);
+  const config = useEmulator ? { apiKey: 'demo', projectId: 'demo-travel', authDomain: 'localhost', appId: '1:0:web:0' } : firebaseConfig;
+  const app = firebaseApp = initializeApp(config);
   auth = getAuth(app);
   db = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
@@ -92,4 +93,43 @@ export function watchTrip(id, onChange, onError) {
     onSnapshot(sub(id, 'photos'), s => { data.photos = list(s); emit('photos'); }, onError),
   ];
   return () => unsubs.forEach(u => u());
+}
+
+// ---------- AI 讀檔產生行程（Firebase AI Logic + Gemini，免費方案可用） ----------
+export const AI_MODEL = 'gemini-3.8-flash';
+
+const itinerarySchema = Schema.object({
+  properties: {
+    items: Schema.array({
+      items: Schema.object({
+        properties: {
+          day: Schema.string({ description: '日期，格式 YYYY-MM-DD' }),
+          time: Schema.string({ description: '開始時間，24 小時制 HH:MM；不知道就留空字串' }),
+          title: Schema.string({ description: '要做的事，簡短，例如「淺草寺」「午餐：一蘭拉麵」' }),
+          place: Schema.string({ description: '可以在地圖上搜尋到的地點名稱，盡量包含城市；沒有就留空字串' }),
+          note: Schema.string({ description: '補充資訊，例如交通方式、訂位、注意事項；沒有就留空字串' }),
+        },
+      }),
+    }),
+  },
+});
+
+export async function aiItinerary({ text, files, start, end }) {
+  const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
+  const model = getGenerativeModel(ai, {
+    model: AI_MODEL,
+    generationConfig: { responseMimeType: 'application/json', responseSchema: itinerarySchema },
+  });
+  const prompt = `你是旅遊行程整理助手。請從使用者提供的文字、圖片或檔案中，整理出逐日的行程項目。
+旅程日期是 ${start} 到 ${end}。
+- 如果資料寫的是「第 1 天」「Day 2」這類相對日期，請換算成實際日期（第 1 天 = ${start}）。
+- 每個景點、餐廳、交通、住宿入住都是一個項目，依時間先後排列。
+- 只整理資料裡真的有的內容，不要自己編造景點或時間；不確定的欄位留空字串。
+- 文字一律用繁體中文（地名可保留原文）。`;
+  const parts = [prompt];
+  if (text) parts.push('使用者貼上的內容：\n' + text);
+  for (const f of files) parts.push({ type: 'inlineData', inlineData: { mimeType: f.mimeType, data: f.data } });
+  const result = await model.generateContent(parts);
+  const data = JSON.parse(result.response.text());
+  return (data.items || []).filter(i => i.title);
 }
