@@ -127,11 +127,7 @@ const withTimeout = (promise, ms, msg) => Promise.race([
 ]);
 
 export async function aiItinerary({ text, files, start, end, onlyDay = '', onStep = () => {} }) {
-  if (appCheck) {
-    onStep('正在驗證網站身分…');
-    const res = await withTimeout(getAppCheckToken(appCheck), 20000, 'App Check 驗證逾時（reCAPTCHA 沒有回應）');
-    if (res.error) throw new Error('App Check 驗證失敗：' + (res.error.code || res.error.message));
-  }
+  await checkAppCheck(onStep);
   onStep('AI 正在讀取並整理行程，大約需要 10～30 秒…');
   const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
   const prompt = `你是旅遊行程整理助手。請從使用者提供的文字、圖片或檔案中，整理出逐日的行程項目。
@@ -145,11 +141,16 @@ ${onlyDay ? `- 這些內容全部都是 ${onlyDay} 這一天的行程，day 一�
   const parts = [prompt];
   if (text) parts.push('使用者貼上的內容：\n' + text);
   for (const f of files) parts.push({ type: 'inlineData', inlineData: { mimeType: f.mimeType, data: f.data } });
+  const data = await generateJSON(ai, parts, itinerarySchema);
+  return (data.items || []).filter(i => i.title);
+}
+
+async function generateJSON(ai, parts, schema) {
   let result, lastErr;
   for (const name of AI_MODELS) {
     const model = getGenerativeModel(ai, {
       model: name,
-      generationConfig: { responseMimeType: 'application/json', responseSchema: itinerarySchema },
+      generationConfig: { responseMimeType: 'application/json', responseSchema: schema },
     });
     try { result = await model.generateContent(parts, { timeout: 60000 }); break; } catch (e) {
       lastErr = e;
@@ -158,8 +159,44 @@ ${onlyDay ? `- 這些內容全部都是 ${onlyDay} 這一天的行程，day 一�
     }
   }
   if (!result) throw lastErr;
-  const data = JSON.parse(result.response.text());
-  return (data.items || []).filter(i => i.title);
+  return JSON.parse(result.response.text());
+}
+
+async function checkAppCheck(onStep) {
+  if (!appCheck) return;
+  onStep('正在驗證網站身分…');
+  const res = await withTimeout(getAppCheckToken(appCheck), 20000, 'App Check 驗證逾時（reCAPTCHA 沒有回應）');
+  if (res.error) throw new Error('App Check 驗證失敗：' + (res.error.code || res.error.message));
+}
+
+// ---------- 估算景點之間的交通 ----------
+const legsSchema = Schema.object({
+  properties: {
+    legs: Schema.array({
+      items: Schema.object({
+        properties: {
+          minutes: Schema.integer({ description: '預估移動時間（分鐘，整數）' }),
+          how: Schema.string({ description: '簡短的交通方式，例如「步行 8 分」「名鐵 犬山線 約 30 分＋步行 15 分」「開車 25 分」' }),
+        },
+      }),
+    }),
+  },
+});
+
+export async function aiTravelLegs({ stops, mode, area, onStep = () => {} }) {
+  await checkAppCheck(onStep);
+  onStep('AI 正在估算景點之間的交通時間…');
+  const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
+  const modeText = { transit: '大眾運輸（電車、地鐵、公車）加步行，近的話直接步行', driving: '開車', walking: '步行' }[mode] || '大眾運輸';
+  const prompt = `你是熟悉當地交通的旅遊規劃助手。旅行地區：${area || '請從地點推斷'}。
+以下是同一天依序要去的地點，請估算「每一段」從前一個地點到下一個地點的移動時間，交通方式以「${modeText}」為主。
+- 共有 ${stops.length} 個地點，所以 legs 要剛好 ${Math.max(stops.length - 1, 0)} 筆，第 1 筆是地點 1 → 地點 2，依此類推。
+- 時間要包含步行到車站、等車與轉乘的合理時間，用一般旅客的角度估算，不確定就保守一點。
+- how 用繁體中文簡短寫出搭什麼、大約多久。
+地點：
+${stops.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
+  const data = await generateJSON(ai, [prompt], legsSchema);
+  return (data.legs || []).slice(0, stops.length - 1);
 }
 
 // ---------- Google 登入：個人資料（旅程列表、我在每趟旅程的名字）跨裝置同步 ----------

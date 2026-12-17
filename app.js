@@ -360,14 +360,17 @@ function renderPlan() {
           <li data-id="${it.id}">
             <time>${esc(it.time) || '—'}</time>
             <div>
-              <strong>${esc(it.title)}</strong>
+              <strong>${esc(it.title)}</strong>${it.stay ? `<small class="stay">停留 ${fmtMin(it.stay)}</small>` : ''}
               ${it.place ? `<a class="place" target="_blank" rel="noopener" href="${esc(gmapOpen(it))}">📍 ${esc(it.place)}${isUrl(it.mapUrl) ? ' 🔗' : ''}</a>` : ''}
               ${it.note ? `<p>${esc(it.note)}</p>` : ''}
             </div>
-          </li>`).join('')}
+          </li>
+          ${it.leg && it.place && items.slice(items.indexOf(it) + 1).find(x => x.place) ? `
+          <li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(it, items.slice(items.indexOf(it) + 1).find(x => x.place), it.leg.mode))}">${LEG_ICON[it.leg.mode] || '🚃'} ${esc(it.leg.how || '')}${it.leg.how ? '' : `約 ${fmtMin(it.leg.minutes)}`} ›</a></li>` : ''}`).join('')}
       </ol>
       <div class="row">
         <button class="primary" id="addPlan">＋ 新增行程</button>
+        ${items.filter(x => x.place).length ? '<button id="schedule">🕒 排時間＋交通</button>' : ''}
         <button id="importPlan">✨ 從檔案 / 圖片匯入</button>
         <button id="exportMyMaps">🗺 存到 Google 我的地圖</button>
       </div>
@@ -375,8 +378,9 @@ function renderPlan() {
   bindDayStrip();
   $('#importPlan').onclick = importPlanDialog;
   $('#exportMyMaps').onclick = myMapsDialog;
+  if ($('#schedule')) $('#schedule').onclick = () => scheduleDialog(items);
   $('#addPlan').onclick = () => editPlan({ kind: 'plan', created: Date.now(), day: state.day, time: '', title: '', place: '', note: '' }, true);
-  document.querySelectorAll('.timeline li').forEach(li => li.onclick = e => {
+  document.querySelectorAll('.timeline li[data-id]').forEach(li => li.onclick = e => {
     if (e.target.closest('a')) return;
     const it = state.data.items.find(x => x.id === li.dataset.id);
     editPlan(it, false);
@@ -773,6 +777,98 @@ async function shrink(file, maxSide = 1400) {
   } while (out.length > 700_000 && max > 300);
   URL.revokeObjectURL(img.src);
   return out;
+}
+
+/* ---------- 排時間＋交通 ---------- */
+const LEG_ICON = { transit: '🚃', driving: '🚗', walking: '🚶' };
+const fmtMin = m => (m >= 60 ? `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ''}` : `${m} 分`);
+const toMin = t => { const [h, m] = (t || '').split(':').map(Number); return h * 60 + (m || 0); };
+const toTime = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function directionsUrl(a, b, mode = 'transit') {
+  const u = new URL('https://www.google.com/maps/dir/');
+  u.searchParams.set('api', '1');
+  u.searchParams.set('origin', a.place);
+  u.searchParams.set('destination', b.place);
+  u.searchParams.set('travelmode', mode);
+  return u.toString();
+}
+const STAY_OPTIONS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360];
+
+function scheduleDialog(items) {
+  const list = items.slice();
+  const firstTime = list.find(i => i.time)?.time || '09:00';
+  openDialog({
+    title: `🕒 ${fmtDay(state.day)} 排時間`,
+    okText: '估算交通並排時間',
+    body: `
+      <p class="hint">每個地方想待多久？已經填過的會沿用。接著 AI 會估算景點之間的交通，幫你排出每一站的時間，套用前可以先看。</p>
+      <div class="grid2">
+        <label>出發時間<input type="time" name="startAt" value="${esc(firstTime)}" required /></label>
+        <label>交通方式<select name="mode">
+          <option value="transit">🚃 大眾運輸</option><option value="driving">🚗 開車</option><option value="walking">🚶 步行</option>
+        </select></label>
+      </div>
+      <div class="stay-list">${list.map((it, i) => `
+        <label class="stay-row"><span><b>${i + 1}.</b> ${esc(it.title)}${it.place ? '' : '<small>（沒填地點，不估交通）</small>'}</span>
+          <select name="stay-${it.id}">${STAY_OPTIONS.map(m => `<option value="${m}" ${(it.stay || 60) === m ? 'selected' : ''}>${fmtMin(m)}</option>`).join('')}</select>
+        </label>`).join('')}
+      </div>
+      <label class="check"><input type="checkbox" name="keepFixed" checked />保留已經寫好的時間（例如班機、訂位）</label>`,
+    onOk: async fd => {
+      const mode = fd.get('mode');
+      const stays = Object.fromEntries(list.map(it => [it.id, Number(fd.get('stay-' + it.id)) || 60]));
+      const keepFixed = !!fd.get('keepFixed');
+      const placed = list.filter(i => i.place);
+      busyCancelled = false;
+      showBusy('準備中…');
+      let legs = [];
+      try {
+        if (placed.length > 1) {
+          legs = await store.aiTravelLegs({
+            stops: placed.map(i => i.place), mode, area: info().destName || info().name,
+            onStep: m => { if (!busyCancelled) showBusy(m); },
+          });
+        }
+        if (busyCancelled) return;
+      } catch (e) {
+        console.error(e);
+        if (busyCancelled) return;
+        hideBusy();
+        return showAiError(e);
+      }
+      hideBusy();
+      // 依序排：上一站結束＋交通時間 = 下一站開始；有固定時間的就以固定時間為準
+      let t = toMin(fd.get('startAt'));
+      const plan = list.map((it, i) => {
+        if (keepFixed && it.time && i > 0) t = Math.max(t, toMin(it.time));
+        if (keepFixed && it.time && i === 0) t = toMin(it.time);
+        const start = t;
+        t += stays[it.id];
+        const pi = placed.indexOf(it);
+        const leg = pi >= 0 && pi < placed.length - 1 && legs[pi] ? { minutes: Math.max(1, Math.round(legs[pi].minutes)), how: legs[pi].how, mode } : null;
+        if (leg) t += leg.minutes;
+        return { it, time: toTime(start), stay: stays[it.id], leg };
+      });
+      previewSchedule(plan);
+    },
+  });
+}
+
+function previewSchedule(plan) {
+  openDialog({
+    title: '排好了，看一下',
+    okText: '套用',
+    body: `
+      <p class="hint">交通時間是 AI 估的，點路線可以在 Google 地圖看實際班次。</p>
+      <ol class="sched">${plan.map((p, i) => `
+        <li><b>${p.time}</b> ${esc(p.it.title)} <small>停留 ${fmtMin(p.stay)}</small></li>
+        ${p.leg ? `<li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(p.it, plan.slice(i + 1).find(x => x.it.place).it, p.leg.mode))}">${LEG_ICON[p.leg.mode]} ${esc(p.leg.how || '')}（約 ${fmtMin(p.leg.minutes)}）›</a></li>` : ''}`).join('')}
+      </ol>`,
+    onOk: async () => {
+      await Promise.all(plan.map(p => safely(store.patchItem(state.id, p.it.id, { time: p.time, stay: p.stay, leg: p.leg }))));
+      toast('已套用時間和交通');
+    },
+  });
 }
 
 /* ---------- 匯出到 Google 我的地圖 ---------- */

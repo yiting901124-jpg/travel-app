@@ -247,3 +247,16 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 input, select, textarea { font-size: 16px !important; }
 html, body { overflow-x: hidden; }
 code.err { display: block; word-break: break-all; white-space: pre-wrap; font-size: .75rem; margin-top: 4px; }
+
+/* 排時間＋交通 */
+.stay { display: inline-block; margin-left: 8px; font-size: .72rem; color: var(--muted); background: var(--bg); padding: 2px 8px; border-radius: 99px; }
+.timeline li.leg { cursor: default; padding: 0; }
+.timeline li.leg a, .sched li.leg a { margin-left: 82px; display: inline-block; font-size: .8rem; color: var(--accent); text-decoration: none; background: var(--accent-soft); padding: 4px 10px; border-radius: 99px; }
+.timeline li.leg::after { display: none; }
+.stay-list { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.stay-row { display: flex !important; align-items: center; justify-content: space-between; gap: 10px; color: var(--ink) !important; font-size: .95rem !important; border-bottom: 1px solid var(--line); padding: 4px 0 8px; }
+.stay-row small { display: block; color: var(--muted); font-size: .75rem; }
+.stay-row select { width: auto; flex: 0 0 auto; }
+.sched { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.sched small { color: var(--muted); font-size: .75rem; margin-left: 6px; }
+.sched li.leg a { margin-left: 16px; }
