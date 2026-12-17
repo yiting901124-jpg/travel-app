@@ -96,7 +96,8 @@ export function watchTrip(id, onChange, onError) {
 }
 
 // ---------- AI 讀檔產生行程（Firebase AI Logic + Gemini，免費方案可用） ----------
-export const AI_MODEL = 'gemini-3.8-flash';
+// 依序嘗試，前一個忙線（429/503）就換下一個
+export const AI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
 
 const itinerarySchema = Schema.object({
   properties: {
@@ -116,10 +117,6 @@ const itinerarySchema = Schema.object({
 
 export async function aiItinerary({ text, files, start, end }) {
   const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
-  const model = getGenerativeModel(ai, {
-    model: AI_MODEL,
-    generationConfig: { responseMimeType: 'application/json', responseSchema: itinerarySchema },
-  });
   const prompt = `你是旅遊行程整理助手。請從使用者提供的文字、圖片或檔案中，整理出逐日的行程項目。
 旅程日期是 ${start} 到 ${end}。
 - 如果資料寫的是「第 1 天」「Day 2」這類相對日期，請換算成實際日期（第 1 天 = ${start}）。
@@ -129,7 +126,19 @@ export async function aiItinerary({ text, files, start, end }) {
   const parts = [prompt];
   if (text) parts.push('使用者貼上的內容：\n' + text);
   for (const f of files) parts.push({ type: 'inlineData', inlineData: { mimeType: f.mimeType, data: f.data } });
-  const result = await model.generateContent(parts);
+  let result, lastErr;
+  for (const name of AI_MODELS) {
+    const model = getGenerativeModel(ai, {
+      model: name,
+      generationConfig: { responseMimeType: 'application/json', responseSchema: itinerarySchema },
+    });
+    try { result = await model.generateContent(parts); break; } catch (e) {
+      lastErr = e;
+      if (!/\b(429|500|503)\b|overloaded|unavailable|not found for API version|404/i.test(String(e.message))) throw e;
+      console.warn(name, 'busy, trying next model', e.message);
+    }
+  }
+  if (!result) throw lastErr;
   const data = JSON.parse(result.response.text());
   return (data.items || []).filter(i => i.title);
 }

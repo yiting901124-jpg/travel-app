@@ -745,7 +745,7 @@ function importPlanDialog() {
       } catch (e) {
         console.error(e);
         hideBusy();
-        return toast('整理失敗：' + (/api-not-enabled|PERMISSION_DENIED|403/.test(String(e)) ? 'Firebase 的 AI Logic 還沒啟用' : (e.code || e.message)));
+        return toast('整理失敗：' + (/api-not-enabled|PERMISSION_DENIED|403/.test(String(e)) ? 'Firebase 的 AI Logic 還沒啟用' : /429|overloaded|quota/i.test(String(e)) ? 'AI 目前忙線中，請過一分鐘再試' : (e.code || e.message)));
       }
       hideBusy();
       if (!items.length) return toast('沒有找到行程內容，換個檔案或貼文字試試');
