@@ -230,7 +230,7 @@ cite { display: block; margin-top: 6px; color: var(--muted); font-size: .8rem; f
 .gmap { margin: 12px 0 4px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); height: 300px; background: var(--card); }
 .gmap iframe { width: 100%; height: 100%; border: 0; display: block; }
 .map-actions { margin-top: 4px; }
-a.btn { text-decoration: none; display: inline-block; font-size: .9rem; }
+a.btn { color: var(--ink); text-decoration: none; display: inline-block; font-size: .9rem; }
 a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .timeline .num.on { background: #dc2626; transform: scale(1.15); }
 .steps { margin: 4px 0; padding-left: 4px; list-style: none; display: grid; gap: 8px; line-height: 1.5; color: var(--ink); }

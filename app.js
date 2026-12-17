@@ -104,7 +104,7 @@ async function signOutGoogle() {
 }
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', readonly: false, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -349,17 +349,52 @@ function gmapOpen(it) {
   if (isUrl(it.mapUrl)) return it.mapUrl;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.place)}`;
 }
+function gmapEmbed(it) {
+  const at = (it.mapUrl || '').match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || (it.mapUrl || '').match(/[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/);
+  const q = at ? `${at[1]},${at[2]}` : it.place;
+  return `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&hl=zh-TW&output=embed`;
+}
+function gmapRoute(stops) {
+  const names = stops.map(s => s.place);
+  if (names.length === 1) return gmapOpen(stops[0]);
+  const u = new URL('https://www.google.com/maps/dir/');
+  u.searchParams.set('api', '1');
+  u.searchParams.set('origin', names[0]);
+  u.searchParams.set('destination', names[names.length - 1]);
+  if (names.length > 2) u.searchParams.set('waypoints', names.slice(1, -1).slice(0, 9).join('|'));
+  return u.toString();
+}
+
 function renderPlan() {
   const items = itemsOf('plan').filter(i => i.day === state.day)
     .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  const mapMode = state.planView === 'map';
+  const stops = items.filter(x => x.place);
   $('#view').innerHTML = `
     ${dayStrip()}
     <section>
+      <div class="segmented">
+        <button data-pv="list" class="${mapMode ? '' : 'active'}">清單</button>
+        <button data-pv="map" class="${mapMode ? 'active' : ''}">${ico('map')} 地圖</button>
+      </div>
+      ${mapMode ? (() => {
+        if (!stops.length) return '<p class="hint">行程填上「地點」就會出現在 Google 地圖上</p>';
+        const cur = stops.find(x => x.id === state.mapStop) || stops[0];
+        state.mapStop = cur.id;
+        return `
+          <div class="gmap"><iframe src="${esc(gmapEmbed(cur))}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Google 地圖"></iframe></div>
+          <p class="hint">點下面的行程切換地圖上的地點。位置不對的話，編輯行程貼上 Google 地圖的分享連結。</p>
+          <div class="row map-actions">
+            <a class="btn primary" target="_blank" rel="noopener" href="${esc(gmapRoute(stops))}">${ico('map')} 在 Google 地圖開啟今天路線</a>
+            <a class="btn" target="_blank" rel="noopener" href="${esc(gmapOpen(cur))}">開啟「${esc(cur.title)}」</a>
+          </div>`;
+      })() : ''}
       ${items.length ? '' : '<p class="empty">這天還沒有行程</p>'}
-      <ol class="timeline">
+      <ol class="timeline ${mapMode ? 'numbered' : ''}">
         ${items.map(it => `
           <li data-id="${it.id}">
             <time>${esc(it.time) || '—'}</time>
+            ${mapMode ? `<span class="num ${it.id === state.mapStop ? 'on' : ''}">${stops.indexOf(it) + 1 || ''}</span>` : ''}
             <div>
               <strong>${esc(it.title)}</strong>${it.stay ? `<small class="stay">停留 ${fmtMin(it.stay)}</small>` : ''}
               ${it.place ? `<a class="place" target="_blank" rel="noopener" href="${esc(gmapOpen(it))}">${ico('pin')} ${esc(it.place)}${isUrl(it.mapUrl) ? ' ' + ico('link') : ''}</a>` : ''}
@@ -377,6 +412,7 @@ function renderPlan() {
       </div>
     </section>`;
   bindDayStrip();
+  document.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { state.planView = b.dataset.pv; render(); });
   $('#importPlan').onclick = importPlanDialog;
   $('#exportMyMaps').onclick = myMapsDialog;
   if ($('#schedule')) $('#schedule').onclick = () => scheduleDialog(items);
@@ -384,6 +420,7 @@ function renderPlan() {
   document.querySelectorAll('.timeline li[data-id]').forEach(li => li.onclick = e => {
     if (e.target.closest('a')) return;
     const it = state.data.items.find(x => x.id === li.dataset.id);
+    if (mapMode && it.place && state.mapStop !== it.id) { state.mapStop = it.id; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     editPlan(it, false);
   });
 }
