@@ -834,11 +834,16 @@ function importPlanDialog() {
     title: '✨ 自動產生行程',
     okText: '開始整理',
     body: `
-      <p class="hint">上傳行程表的截圖、照片、PDF 或文字檔，或直接貼上旅行社 / 部落格的行程文字，AI 會幫你整理成每天的行程。匯入前可以先檢查。</p>
+      <p class="hint">上傳行程表的截圖、照片、PDF 或文字檔，或直接貼上整趟旅行的行程文字，AI 會自動分配到每一天。匯入前可以先檢查。</p>
+      <fieldset><legend>這些內容是</legend>
+        <label class="check"><input type="radio" name="scope" value="all" checked />整趟旅程（自動分到各天）</label>
+        <label class="check"><input type="radio" name="scope" value="day" />只有 ${fmtDay(state.day)} 這一天</label>
+      </fieldset>
       <label>選擇檔案（可多選）<input type="file" name="files" multiple accept="image/*,application/pdf,.txt,.md,.csv,text/plain" /></label>
-      <label>或貼上文字<textarea name="text" rows="6" placeholder="例如：Day1 抵達成田機場 → 上野 → 阿美橫町…"></textarea></label>`,
+      <label>或貼上文字<textarea name="text" rows="8" placeholder="例如：&#10;Day1&#10;06:25 到中部機場&#10;晚上 大須商店街&#10;Day2&#10;09:00 名古屋城…"></textarea></label>`,
     onOk: async fd => {
       const picked = fd.getAll('files').filter(f => f && f.size);
+      const onlyDay = fd.get('scope') === 'day' ? state.day : '';
       let text = (fd.get('text') || '').trim();
       if (!picked.length && !text) return toast('請選擇檔案或貼上文字');
       const files = [];
@@ -853,13 +858,17 @@ function importPlanDialog() {
       showBusy('準備中…');
       let items;
       try {
-        items = await store.aiItinerary({ text, files, start: info().start, end: info().end, onStep: m => { if (!busyCancelled) showBusy(m); } });
+        items = await store.aiItinerary({ text, files, start: info().start, end: info().end, onlyDay, onStep: m => { if (!busyCancelled) showBusy(m); } });
         if (busyCancelled) return;
       } catch (e) {
         console.error(e);
         if (busyCancelled) return;
         hideBusy();
-        return showAiError(e);
+        return showAiError(e, text ? () => {
+          const local = parseItineraryText(text, onlyDay);
+          if (!local.length) return toast('沒有找到行程內容');
+          previewImport(local);
+        } : null);
       }
       hideBusy();
       if (!items.length) return toast('沒有找到行程內容，換個檔案或貼文字試試');
@@ -868,8 +877,57 @@ function importPlanDialog() {
   });
 }
 
+// 不用 AI 的簡單整理：認得「Day 2」「第二天」「1/27」這類分段，和每行開頭的時間
+const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function cnToNum(t) {
+  if (/^\d+$/.test(t)) return Number(t);
+  if (t === '十') return 10;
+  if (t[0] === '十') return 10 + (CN_NUM[t[1]] || 0);
+  if (t.length === 1) return CN_NUM[t] || 0;
+  if (t[1] === '十') return (CN_NUM[t[0]] || 0) * 10 + (CN_NUM[t[2]] || 0);
+  return 0;
+}
+function parseItineraryText(text, onlyDay = '') {
+  const days = dateList(info().start, info().end);
+  const year = info().start.slice(0, 4);
+  // 先把被截斷的行接回去（括號沒關的、下一行是括號結尾的）
+  const raw = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const lines = [];
+  for (const l of raw) {
+    const prev = lines[lines.length - 1];
+    const open = prev ? (prev.match(/[（(]/g) || []).length - (prev.match(/[）)]/g) || []).length : 0;
+    if (prev && open > 0) lines[lines.length - 1] = prev + l; else lines.push(l);
+  }
+  const out = [];
+  let day = onlyDay || days[0];
+  for (let line of lines) {
+    const header = line.match(/^(?:day|d)\s*(\d{1,2})\b[\s:：.\-、]*/i)
+      || line.match(/^第\s*([一二三四五六七八九十\d]{1,3})\s*[天日][\s:：.\-、]*/)
+      || line.match(/^(\d{1,2})\s*[\/月]\s*(\d{1,2})\s*日?(?:\s*[（(][^）)]*[）)])?[\s:：.\-、]*/);
+    if (header && !onlyDay) {
+      if (header.length === 3 && header[2]) {
+        const d = `${year}-${String(header[1]).padStart(2, '0')}-${String(header[2]).padStart(2, '0')}`;
+        if (days.includes(d)) day = d;
+      } else {
+        const n = cnToNum(header[1]);
+        if (n >= 1 && days[n - 1]) day = days[n - 1];
+      }
+      line = line.slice(header[0].length).trim();
+      if (!line) continue;
+    }
+    line = line.replace(/^[\s☀🌛🌙🌞☀️⭐️•・\-*＊]+/u, '').trim();
+    const tm = line.match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
+    const time = tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : '';
+    let title = line.replace(/^(\d{1,2}\s*[:：]\s*\d{2}[、,，\s]*)+/, '').replace(/^(早上|上午|中午|下午|傍晚|晚上)[：:]\s*/, '').trim();
+    const period = (line.match(/^(?:[☀🌛🌙\s]*)?(早上|上午|中午|下午|傍晚|晚上)/) || [])[1];
+    if (!title) continue;
+    out.push({ day, time, title: title.slice(0, 60), place: '', note: [period, title.length > 60 ? title : ''].filter(Boolean).join('，') });
+  }
+  return out;
+}
+
 // 把錯誤翻成看得懂的話，並附上原始訊息方便回報
-function showAiError(e) {
+function showAiError(e, fallback) {
   const raw = String(e?.message || e);
   const detail = raw.replace(/^.*?Error fetching from \S+:\s*/, '').replace(/\s*\(AI\/[\w-]+\)\s*$/, '');
   const reason =
@@ -882,9 +940,12 @@ function showAiError(e) {
     : '發生未預期的錯誤';
   openDialog({
     title: '整理失敗',
-    okText: '知道了',
-    cancel: false,
-    body: `<p>${esc(reason)}</p><p class="hint">錯誤細節（回報問題時可截圖）：<br><code class="err">${esc(detail.slice(0, 400))}</code></p>`,
+    okText: fallback ? '改用簡單整理（不用 AI）' : '知道了',
+    cancel: !!fallback,
+    body: `<p>${esc(reason)}</p>
+      ${fallback ? '<p class="hint">也可以改用簡單整理：依照「Day 1」「第二天」「1/27」這類標題分天，每行當一個行程。</p>' : ''}
+      <p class="hint">錯誤細節（回報問題時可截圖）：<br><code class="err">${esc(detail.slice(0, 400))}</code></p>`,
+    onOk: fallback ? () => fallback() : null,
   });
 }
 

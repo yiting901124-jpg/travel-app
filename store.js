@@ -126,7 +126,7 @@ const withTimeout = (promise, ms, msg) => Promise.race([
   promise, new Promise((_, reject) => setTimeout(() => reject(new Error(msg)), ms)),
 ]);
 
-export async function aiItinerary({ text, files, start, end, onStep = () => {} }) {
+export async function aiItinerary({ text, files, start, end, onlyDay = '', onStep = () => {} }) {
   if (appCheck) {
     onStep('正在驗證網站身分…');
     const res = await withTimeout(getAppCheckToken(appCheck), 20000, 'App Check 驗證逾時（reCAPTCHA 沒有回應）');
@@ -136,7 +136,9 @@ export async function aiItinerary({ text, files, start, end, onStep = () => {} }
   const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
   const prompt = `你是旅遊行程整理助手。請從使用者提供的文字、圖片或檔案中，整理出逐日的行程項目。
 旅程日期是 ${start} 到 ${end}。
-- 如果資料寫的是「第 1 天」「Day 2」這類相對日期，請換算成實際日期（第 1 天 = ${start}）。
+${onlyDay ? `- 這些內容全部都是 ${onlyDay} 這一天的行程，day 一律填 ${onlyDay}。` : `- 內容可能包含很多天。請找出每一天的分段（例如「Day 2」「第二天」「D3」「1/27」「1月28日」「週三」或明顯的段落分隔），把每個項目分到正確的日期。
+- 「第 1 天」「Day 1」= ${start}，第 2 天是隔天，依此類推；寫月/日的就用那個日期（年份跟旅程相同）。
+- 完全看不出是哪一天的項目，接在前一個項目的同一天。`}
 - 每個景點、餐廳、交通、住宿入住都是一個項目，依時間先後排列。
 - 只整理資料裡真的有的內容，不要自己編造景點或時間；不確定的欄位留空字串。
 - 文字一律用繁體中文（地名可保留原文）。`;
