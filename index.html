@@ -13,6 +13,7 @@
   <header class="topbar">
     <button id="backBtn" class="icon-btn" aria-label="回到旅程列表" hidden>‹</button>
     <h1 id="title">旅行手帳</h1>
+    <button id="shareBtn" class="icon-btn share" aria-label="分享給旅伴" hidden>分享</button>
     <button id="settingsBtn" class="icon-btn" aria-label="旅程設定" hidden>⚙</button>
   </header>
 
@@ -32,15 +33,15 @@
       <div class="dialog-actions">
         <button type="button" id="dialogDelete" class="danger" hidden>刪除</button>
         <span class="spacer"></span>
-        <button value="cancel" formnovalidate>取消</button>
+        <button value="cancel" id="dialogCancel" formnovalidate>取消</button>
         <button value="ok" class="primary" id="dialogOk">儲存</button>
       </div>
     </form>
   </dialog>
 
   <div id="lightbox" hidden><img alt="" /></div>
+  <div id="toast" role="status" hidden></div>
 
-  <script src="db.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
