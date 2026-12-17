@@ -3,9 +3,9 @@ import {
   initializeApp, getAuth, signInAnonymously, onAuthStateChanged, connectAuthEmulator,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
   doc, collection, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, arrayUnion, getDocs,
-  getAI, getGenerativeModel, GoogleAIBackend, Schema,
+  getAI, getGenerativeModel, GoogleAIBackend, Schema, initializeAppCheck, ReCaptchaEnterpriseProvider,
 } from './vendor/firebase.js';
-import { firebaseConfig } from './firebase-config.js';
+import { firebaseConfig, recaptchaSiteKey } from './firebase-config.js';
 
 export const configured = firebaseConfig.apiKey && firebaseConfig.apiKey !== 'REPLACE_ME';
 const useEmulator = new URLSearchParams(location.search).has('emulator');
@@ -15,6 +15,12 @@ let db, auth, firebaseApp;
 export async function init() {
   const config = useEmulator ? { apiKey: 'demo', projectId: 'demo-travel', authDomain: 'localhost', appId: '1:0:web:0' } : firebaseConfig;
   const app = firebaseApp = initializeApp(config);
+  // App Check：證明請求來自這個網站，避免 AI 額度被盜用。填了 reCAPTCHA 金鑰才啟用
+  if (recaptchaSiteKey && !useEmulator) {
+    try {
+      initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
+    } catch (e) { console.warn('App Check', e); }
+  }
   auth = getAuth(app);
   db = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),

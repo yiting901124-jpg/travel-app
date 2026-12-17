@@ -8,3 +8,6 @@ export const firebaseConfig = {
   messagingSenderId: '796807045091',
   appId: '1:796807045091:web:4ee9fd49f9fa0595574ad6',
 };
+
+// App Check 用的 reCAPTCHA Enterprise 網站金鑰（Google Cloud 主控台 → reCAPTCHA 建立）。留空表示不啟用。
+export const recaptchaSiteKey = '';
