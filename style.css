@@ -242,3 +242,8 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 .account > div { flex: 1; display: grid; min-width: 0; }
 .account small { color: var(--muted); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; }
 .account button.primary { padding: 8px 12px; font-size: .85rem; white-space: nowrap; }
+
+/* iPhone 會在字小於 16px 的輸入框自動放大畫面，統一用 16px 避免整頁跑掉 */
+input, select, textarea { font-size: 16px !important; }
+html, body { overflow-x: hidden; }
+code.err { display: block; word-break: break-all; white-space: pre-wrap; font-size: .75rem; margin-top: 4px; }

@@ -151,7 +151,7 @@ export async function aiItinerary({ text, files, start, end, onStep = () => {} }
     });
     try { result = await model.generateContent(parts, { timeout: 60000 }); break; } catch (e) {
       lastErr = e;
-      if (!/\b(429|500|503)\b|overloaded|unavailable|not found for API version|404|abort|timeout/i.test(String(e.message))) throw e;
+      if (e.code !== 'error' && !/\b(429|500|503)\b|overloaded|unavailable|not found for API version|404|abort|timeout|load failed|network/i.test(String(e.message))) throw e;
       console.warn(name, 'busy, trying next model', e.message);
     }
   }

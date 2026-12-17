@@ -859,12 +859,32 @@ function importPlanDialog() {
         console.error(e);
         if (busyCancelled) return;
         hideBusy();
-        return toast('整理失敗：' + (/api-not-enabled|PERMISSION_DENIED|403/.test(String(e)) ? 'Firebase 的 AI Logic 還沒啟用' : /429|overloaded|quota|abort|timeout/i.test(String(e)) ? 'AI 目前忙線或回應太慢，請過一分鐘再試' : /App Check/i.test(String(e)) ? String(e.message) : (String(e.message).match(/\[\d{3} ?\][^.(]*/)?.[0] || e.code || e.message)));
+        return showAiError(e);
       }
       hideBusy();
       if (!items.length) return toast('沒有找到行程內容，換個檔案或貼文字試試');
       previewImport(items);
     },
+  });
+}
+
+// 把錯誤翻成看得懂的話，並附上原始訊息方便回報
+function showAiError(e) {
+  const raw = String(e?.message || e);
+  const detail = raw.replace(/^.*?Error fetching from \S+:\s*/, '').replace(/\s*\(AI\/[\w-]+\)\s*$/, '');
+  const reason =
+    /App Check/i.test(raw) ? '網站驗證（App Check）沒有通過'
+    : /429|overloaded|quota/i.test(raw) ? 'AI 目前太忙，請過一分鐘再試'
+    : /abort|timeout|逾時/i.test(raw) ? 'AI 回應太慢，請再試一次'
+    : /load failed|failed to fetch|network/i.test(raw) ? '連不上 AI 伺服器，請確認網路（或關掉 VPN、廣告阻擋）後再試'
+    : /api-not-enabled|PERMISSION_DENIED|403/.test(raw) ? 'Firebase 的 AI 功能沒有開啟'
+    : /JSON|Unexpected token/i.test(raw) ? 'AI 回傳的格式有問題，請再試一次'
+    : '發生未預期的錯誤';
+  openDialog({
+    title: '整理失敗',
+    okText: '知道了',
+    cancel: false,
+    body: `<p>${esc(reason)}</p><p class="hint">錯誤細節（回報問題時可截圖）：<br><code class="err">${esc(detail.slice(0, 400))}</code></p>`,
   });
 }
 
