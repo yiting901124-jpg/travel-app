@@ -10,4 +10,4 @@ export const firebaseConfig = {
 };
 
 // App Check 用的 reCAPTCHA Enterprise 網站金鑰（Google Cloud 主控台 → reCAPTCHA 建立）。留空表示不啟用。
-export const recaptchaSiteKey = '';
+export const recaptchaSiteKey = '6LdfuUkuAAAAAFbYywYUnxxslwPVqmBNrZqONQvZ';
