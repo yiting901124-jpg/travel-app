@@ -375,6 +375,13 @@ function renderMoney() {
 
   $('#view').innerHTML = `
     <section>
+      <div class="card members">
+        <div class="members-head"><strong>旅伴 ${t.members.length} 人</strong>
+          <button class="link" id="inviteBtn">傳邀請連結</button></div>
+        <div class="chips">${t.members.map(m => `<span class="chip">${esc(m)}${m === me() ? '（我）' : ''}</span>`).join('')}
+          <button class="chip add" id="addMemberBtn">＋ 新增旅伴</button></div>
+        ${t.members.length < 2 ? '<p class="hint">先新增旅伴，記帳時才能選擇誰一起分攤。旅伴也可以打開邀請連結自己加入。</p>' : ''}
+      </div>
       <div class="card total">
         <small>總花費</small><strong>${money(total, t.currency)}</strong>
         <small>平均每人 ${money(total / t.members.length, t.currency)}</small>
@@ -410,8 +417,23 @@ function renderMoney() {
     kind: 'expense', created: Date.now(), date: dateList(t.start, t.end).includes(today()) ? today() : t.start,
     title: '', amount: '', payer: t.members.includes(me()) ? me() : t.members[0], split: [...t.members], category: '餐飲',
   }, true);
+  $('#inviteBtn').onclick = share;
+  $('#addMemberBtn').onclick = addMembersDialog;
   document.querySelectorAll('.expenses li').forEach(li =>
     li.onclick = () => editExpense(state.data.items.find(x => x.id === li.dataset.id), false));
+}
+
+function addMembersDialog() {
+  openDialog({
+    title: '新增旅伴',
+    okText: '加入',
+    body: `<label>名字（一次加多位可用逗號或換行分開）<textarea name="names" rows="3" required placeholder="小華, 阿美"></textarea></label>`,
+    onOk: async fd => {
+      const names = fd.get('names').split(/[,，、\n]/).map(s => s.trim()).filter(n => n && !info().members.includes(n));
+      for (const n of [...new Set(names)]) await safely(store.addMember(state.id, n));
+      if (names.length) toast(`已加入 ${names.join('、')}`);
+    },
+  });
 }
 
 function editExpense(e, isNew) {
