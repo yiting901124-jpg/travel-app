@@ -31,10 +31,10 @@ function today() {
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 10);
 }
-function toast(msg) {
+function toast(msg, ms = 2500) {
   const el = $('#toast');
   el.textContent = msg; el.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 2500);
+  clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, ms);
 }
 async function safely(promise) {
   try { await promise; } catch (e) { console.error(e); toast('儲存失敗：' + (e.code || e.message)); }
@@ -1275,6 +1275,141 @@ async function exportDayVideo(day, steps) {
   } catch (err) { raf = null; hideBusy(); console.error(err); toast('存成影片失敗：' + (err.message || err)); }
 }
 
+// 整趟旅程做成 Reels 直式短影片（9:16、無配樂）：片頭 → 依日期時間播每個片段 → 片尾
+function reelDialog() {
+  const all = state.data.photos.filter(p => !p.private && (p.src || p.poster));
+  if (!all.length) { toast('還沒有照片或影片，先到日記記錄一些片段吧'); return; }
+  openDialog({
+    title: '做成 Reels 短影片',
+    okText: '開始製作',
+    body: `
+      <p class="hint" style="margin:0">把全團的照片和影片依時間串成一支 9:16 直式短影片，沒有配樂，做好可以直接分享到 IG。</p>
+      <label>影片長度<select name="len">
+        <option value="15">約 15 秒</option>
+        <option value="30" selected>約 30 秒</option>
+        <option value="60">約 60 秒</option>
+      </select></label>
+      <label class="check"><input type="checkbox" name="caps" checked /> 顯示照片說明文字</label>
+      <p class="card warn" style="margin:0">♪ 影片沒有配樂。想要音樂可以自己用剪輯 App 加，或上傳到 IG Reels 時直接選喜歡的音樂。</p>
+      <p class="hint" style="margin:0">共 ${all.length} 個片段。製作時會即時錄製，請保持畫面開著。</p>`,
+    onOk: fd => exportTripReel({ seconds: +fd.get('len') || 30, captions: !!fd.get('caps') }),
+  });
+}
+
+const MUSIC_TIP = '影片沒有配樂，上傳 IG 時可以選喜歡的音樂，或自己用剪輯 App 加。';
+async function exportTripReel({ seconds = 30, captions = true } = {}) {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast('這個瀏覽器不能存成影片'); return; }
+  const t = info();
+  const days = dateList(t.start, t.end);
+  const sorted = state.data.photos.filter(p => !p.private && (p.src || p.poster))
+    .sort((a, b) => (a.day || '').localeCompare(b.day || '') || clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
+  const INTRO = 2, OUTRO = 1.6;
+  const body = Math.max(4, seconds - INTRO - OUTRO);
+  // 每段 1.2～3 秒；片段太多就平均挑
+  const maxN = Math.max(1, Math.floor(body / 1.2));
+  const picked = sorted.length <= maxN ? sorted : Array.from({ length: maxN }, (_, i) => sorted[Math.round(i * (sorted.length - 1) / (maxN - 1 || 1))]);
+  const per = Math.min(3, Math.max(1.2, body / picked.length));
+  const W = 720, H = 1280;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const font = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
+  const load = c => new Promise(res => {
+    if (c.type === 'video' && c.src) {
+      const v = document.createElement('video');
+      Object.assign(v, { src: c.src, muted: true, loop: true, playsInline: true, preload: 'auto' });
+      v.setAttribute('playsinline', '');
+      v.onloadeddata = () => res(v); v.onerror = () => res(null);
+    } else { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = c.type === 'video' ? c.poster : c.src; }
+  });
+  showBusy('製作 Reels 影片中…');
+  busyCancelled = false;
+  const media = await Promise.all(picked.map(load));
+  const coverImg = await new Promise(res => {
+    const first = picked[0]; const src = t.cover || (first.type === 'video' ? first.poster : first.src);
+    if (!src) return res(null);
+    const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src;
+  });
+  const fill = (el, zoom = 1, alpha = 1) => {
+    const sw = el.videoWidth || el.naturalWidth, sh = el.videoHeight || el.naturalHeight;
+    if (!sw || !sh) return;
+    const sc = Math.max(W / sw, H / sh) * zoom, dw = sw * sc, dh = sh * sc;
+    g.globalAlpha = alpha; g.drawImage(el, (W - dw) / 2, (H - dh) / 2, dw, dh); g.globalAlpha = 1;
+  };
+  const shade = (y0, y1, a0, a1) => {
+    const grd = g.createLinearGradient(0, y0, 0, y1);
+    grd.addColorStop(0, `rgba(0,0,0,${a0})`); grd.addColorStop(1, `rgba(0,0,0,${a1})`);
+    g.fillStyle = grd; g.fillRect(0, y0, W, y1 - y0);
+  };
+  const text = (str, x, y, size, weight = 700, align = 'left', alpha = 1, maxW = W - 80) => {
+    g.font = `${weight} ${size}px ${font}`; g.textAlign = align; g.globalAlpha = alpha;
+    g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 12; g.fillStyle = '#fff'; g.fillText(str, x, y, maxW);
+    g.shadowBlur = 0; g.globalAlpha = 1; g.textAlign = 'left';
+  };
+  const total = INTRO + picked.length * per + OUTRO;
+  let cur = -1, t0 = 0, raf = 0;
+  const draw = now => {
+    if (!t0) t0 = now;
+    const el = (now - t0) / 1000;
+    g.fillStyle = '#111'; g.fillRect(0, 0, W, H);
+    if (el < INTRO) {
+      const p = el / INTRO;
+      if (coverImg) fill(coverImg, 1.15 - p * 0.1);
+      shade(0, H, .25, .65);
+      const fade = Math.min(1, el / 0.5);
+      text(`${t.start.replace(/-/g, '.')} – ${t.end.replace(/-/g, '.').slice(5)}`, W / 2, H / 2 - 70, 30, 500, 'center', fade * .9);
+      text(t.name, W / 2, H / 2 + 10, 78, 900, 'center', fade);
+      text(`${days.length} 天・${picked.length} 個片段`, W / 2, H / 2 + 80, 28, 500, 'center', fade * .85);
+    } else if (el < INTRO + picked.length * per) {
+      const i = Math.min(picked.length - 1, Math.floor((el - INTRO) / per));
+      const local = (el - INTRO - i * per) / per;
+      const c = picked[i], m = media[i];
+      if (i !== cur) {
+        if (media[cur] instanceof HTMLVideoElement) media[cur].pause();
+        if (m instanceof HTMLVideoElement) { m.currentTime = 0; m.play().catch(() => {}); }
+        cur = i;
+      }
+      // 前一段淡出接這一段
+      if (i > 0 && local < 0.12 && media[i - 1]) fill(media[i - 1], media[i - 1] instanceof HTMLVideoElement ? 1 : 1.08);
+      if (m) fill(m, m instanceof HTMLVideoElement ? 1 : 1 + local * 0.08, i > 0 ? Math.min(1, local / 0.12) : 1);
+      shade(0, 260, .45, 0); shade(H - 320, H, 0, .55);
+      const dayNo = days.indexOf(c.day) + 1;
+      const newDay = i === 0 || picked[i - 1].day !== c.day;
+      text(`Day ${dayNo || ''}`, 40, 110, newDay && local < 0.6 ? 64 : 44, 900, 'left', 1);
+      text(`${c.day ? fmtDay(c.day) : ''}  ${clipTime(c)}`, 40, newDay && local < 0.6 ? 160 : 150, 28, 500, 'left', .9);
+      if (captions && c.caption) text(c.caption, 40, H - 120, 40, 800, 'left', Math.min(1, local / 0.2));
+      text(c.by || '', 40, H - 70, 26, 500, 'left', .8);
+      // 進度條
+      g.fillStyle = 'rgba(255,255,255,.3)'; g.fillRect(40, 40, W - 80, 5);
+      g.fillStyle = '#fff'; g.fillRect(40, 40, (W - 80) * ((el - INTRO) / (picked.length * per)), 5);
+    } else {
+      if (media[cur] instanceof HTMLVideoElement) media[cur].pause();
+      const p = Math.min(1, (el - INTRO - picked.length * per) / 0.5);
+      if (coverImg) fill(coverImg, 1.05, .35);
+      text(t.name, W / 2, H / 2, 60, 900, 'center', p);
+      text('旅行手帳', W / 2, H / 2 + 60, 26, 500, 'center', p * .8);
+    }
+    if (raf !== null) raf = requestAnimationFrame(draw);
+  };
+  raf = requestAnimationFrame(draw);
+  try {
+    const blob = await recordStream(cv.captureStream(30), total * 1000 + 300, 3_000_000);
+    raf = null;
+    media.forEach(m => m instanceof HTMLVideoElement && m.pause());
+    hideBusy();
+    if (busyCancelled) return;
+    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+    const file = new File([blob], `reels-${t.start || "trip"}.${ext}`, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: `${t.name} Reels` }); toast(MUSIC_TIP, 6000); return; } catch { /* 改用下載 */ }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('影片已下載。' + MUSIC_TIP, 6000);
+  } catch (err) { raf = null; hideBusy(); console.error(err); toast('製作影片失敗：' + (err.message || err)); }
+}
+
 // 照片縮小後直接存進資料庫（每張要小於 1MB），免費方案就能用
 async function shrink(file, maxSide = 1400) {
   const img = await new Promise((resolve, reject) => {
@@ -2011,6 +2146,7 @@ function renderRecap() {
       </div>
       ${state.readonly ? '' : `<div class="row no-print">
         <button class="primary" id="shareRecap">分享回顧連結</button>
+        <button id="reelRecap">${ico('camera')} 做成 Reels 短影片</button>
         <button id="printRecap">列印 / 存成 PDF</button>
         <button id="closeRecap">返回日記</button>
       </div>`}
@@ -2047,6 +2183,7 @@ function renderRecap() {
   };
   if ($('#coverReset')) $('#coverReset').onclick = () => safely(store.updateTrip(state.id, { cover: '' })).then(() => toast('已改回第一張照片'));
   $('#printRecap').onclick = () => window.print();
+  $('#reelRecap').onclick = reelDialog;
   $('#shareRecap').onclick = async () => {
     const url = location.origin + location.pathname + location.search + '#r=' + state.id;
     if (navigator.share) { try { await navigator.share({ title: t.name + ' 回顧', url }); return; } catch { /* 改用複製 */ } }
