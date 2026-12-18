@@ -6,6 +6,7 @@ const $ = sel => document.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
+const addDays = (day, n) => { const d = new Date(day + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 function dateList(start, end) {
   const out = [];
   if (!start) return out;
@@ -1708,8 +1709,26 @@ function bookBanner(tab, list) {
     return `<div class="banner"><b>${f.length}</b><span>筆交通・下一個：${nf.date ? fmtDay(nf.date) : ''} ${esc(nf.time || '')} ${esc(m.label)}<br>${tip}</span></div>`;
   }
   if (tab === 'hotel') {
-    const nights = list.reduce((a, b) => a + nightsOf(b), 0);
-    return `<div class="banner"><b>${nights || list.length}</b><span>${nights ? '晚住宿' : '筆住宿'}・${list.length} 間飯店<br>${list.slice(0, 2).map(b => `${b.date ? fmtDay(b.date).replace(/（.*/, '') : ''} 入住 ${esc(b.title)}`).join('，')}</span></div>`;
+    // 晚數：每筆住宿涵蓋的夜晚（沒填退房日算 1 晚），同一晚重複只算一次；飯店數：同名只算一間
+    const key = b => (b.title || '').replace(/\s+/g, '').toLowerCase();
+    const nightSet = new Set();
+    for (const b of list) {
+      if (!b.date) continue;
+      const n = Math.max(1, nightsOf(b));
+      for (let i = 0; i < n; i++) nightSet.add(addDays(b.date, i));
+    }
+    const hotels = new Set(list.map(key).filter(Boolean)).size || list.length;
+    // 同一間飯店連續入住合併成一段
+    const stays = [];
+    for (const b of [...list].filter(b => b.date).sort((x, y) => x.date.localeCompare(y.date))) {
+      const end = addDays(b.date, Math.max(1, nightsOf(b)));
+      const last = stays[stays.length - 1];
+      if (last && last.key === key(b) && last.end >= b.date) { if (end > last.end) last.end = end; }
+      else stays.push({ key: key(b), title: b.title, start: b.date, end });
+    }
+    const md2 = d => fmtDay(d).replace(/（.*/, '');
+    const nights = nightSet.size;
+    return `<div class="banner"><b>${nights || list.length}</b><span>${nights ? '晚住宿' : '筆住宿'}・${hotels} 間飯店<br>${stays.slice(0, 2).map(st => `${md2(st.start)}–${md2(st.end)} ${esc(st.title)}`).join('，')}</span></div>`;
   }
   return `<div class="banner"><b>${list.length}</b><span>家餐廳已訂位<br>下一個：${next.date ? fmtDay(next.date) : ''} ${esc(next.time || '')} ${esc(next.title)}</span></div>`;
 }
