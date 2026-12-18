@@ -1280,7 +1280,7 @@ function reelDialog() {
   const all = state.data.photos.filter(p => !p.private && (p.src || p.poster));
   if (!all.length) { toast('還沒有照片或影片，先到日記記錄一些片段吧'); return; }
   openDialog({
-    title: '做成 Reels 短影片',
+    title: '奇幻旅程',
     okText: '開始製作',
     body: `
       <p class="hint" style="margin:0">把全團的照片和影片依時間串成一支 9:16 直式短影片，沒有配樂，做好可以直接分享到 IG。</p>
@@ -1406,7 +1406,7 @@ async function exportTripReel({ seconds = 30, captions = true } = {}) {
     a.href = URL.createObjectURL(file); a.download = file.name;
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast('影片已下載。' + MUSIC_TIP, 6000);
+    toast('奇幻旅程影片已下載。' + MUSIC_TIP, 6000);
   } catch (err) { raf = null; hideBusy(); console.error(err); toast('製作影片失敗：' + (err.message || err)); }
 }
 
@@ -2169,7 +2169,7 @@ function renderRecap() {
       </div>
       ${state.readonly ? '' : `<div class="row no-print">
         <button class="primary" id="shareRecap">分享回顧連結</button>
-        <button id="reelRecap">${ico('camera')} 做成 Reels 短影片</button>
+        <button id="reelRecap" class="reel-btn"><i class="rec-dot"></i>奇幻旅程</button>
         <button id="printRecap">列印 / 存成 PDF</button>
         <button id="closeRecap">返回日記</button>
       </div>`}
