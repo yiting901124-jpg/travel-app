@@ -137,7 +137,8 @@ function openDialog({ title, body, onOk, onDelete, okText = '儲存', cancel = t
   $('#dialogTitle').textContent = title;
   $('#dialogBody').innerHTML = body;
   $('#dialogOk').textContent = okText;
-  $('#dialogCancel').hidden = !cancel;
+  $('#dialogCancel').hidden = $('#dialogClose').hidden = !cancel;
+  $('#dialogClose').onclick = () => dlg.close('cancel');
   const del = $('#dialogDelete');
   del.hidden = !onDelete;
   del.onclick = async () => {

@@ -127,7 +127,15 @@ button.danger { color: var(--neg); }
 dialog { border: 0; border-radius: 18px; padding: 0; width: min(480px, 94vw); background: var(--card); color: var(--ink); }
 dialog::backdrop { background: rgba(0,0,0,.4); }
 dialog form { padding: 18px; display: grid; gap: 12px; }
-dialog h2 { margin: 0; font-size: 1.1rem; }
+dialog h2 { margin: 0; font-size: 1.1rem; flex: 1; }
+.dialog-head { position: sticky; top: 0; z-index: 5; margin: -18px -18px 0; padding: 14px 12px 10px 18px; background: var(--card); display: flex; align-items: center; gap: 8px; border-radius: 18px 18px 0 0; }
+.dialog-x { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 1.5rem; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0 0 2px; }
+.dialog-x:active { background: var(--line); }
+.dialog-x[hidden] { display: none; }
+.dialog-actions { position: sticky; bottom: 0; z-index: 5; margin: 0 -18px -18px; padding: 10px 18px calc(14px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+dialog .grid2 > * { min-width: 0; }
+dialog input[type=date], dialog input[type=time], dialog input[type=datetime-local] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; display: block; min-height: 44px; text-align: left; }
+dialog input::-webkit-date-and-time-value { text-align: left; }
 dialog label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
 dialog input, dialog select, dialog textarea { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--bg); color: var(--ink); width: 100%; }
 dialog #dialogBody { display: grid; gap: 12px; }
