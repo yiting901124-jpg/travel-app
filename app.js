@@ -1989,10 +1989,17 @@ function renderRecap() {
   const plans = itemsOf('plan');
   const photos = state.data.photos.filter(p => !p.private).sort((a, b) => a.created - b.created);
   const total = itemsOf('expense').reduce((s, e) => s + inBase(e), 0);
-  const cover = photos.map(p => p.type === 'video' ? p.poster : p.src).find(Boolean);
+  // 封面：自己選的圖優先，否則用第一天（有照片的最早那天）最早的一張
+  const firstClip = photos.filter(p => p.src || p.poster).sort((a, b) => (a.day || '').localeCompare(b.day || '') || clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0))[0];
+  const cover = t.cover || (firstClip && (firstClip.type === 'video' ? firstClip.poster : firstClip.src));
   $('#view').innerHTML = `
     <article class="recap">
       <header class="recap-hero" ${cover ? `style="background-image:linear-gradient(transparent 30%, rgba(0,0,0,.65)), url('${cover}')"` : ''}>
+        ${state.readonly ? '' : `<div class="cover-actions no-print">
+          <button type="button" id="coverPick">${ico('camera')} 更換封面</button>
+          ${t.cover ? '<button type="button" id="coverReset">用第一張照片</button>' : ''}
+          <input type="file" id="coverIn" accept="image/*" hidden />
+        </div>`}
         <h2>${esc(t.name)}</h2>
         <p>${esc(t.start)} ～ ${esc(t.end)} · ${esc(t.members.join('、'))}</p>
       </header>
@@ -2027,6 +2034,18 @@ function renderRecap() {
   });
   if (state.readonly) return;
   $('#closeRecap').onclick = () => { state.tab = 'diary'; render(); };
+  $('#coverPick').onclick = () => $('#coverIn').click();
+  $('#coverIn').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    toast('封面上傳中…');
+    try {
+      let src = await shrink(f, 1200);
+      if (src.length > 400_000) src = await shrink(f, 900);
+      await store.updateTrip(state.id, { cover: src });
+      toast('封面已更換，旅伴也會看到');
+    } catch (err) { console.error(err); toast('更換失敗：' + (err.code || err.message)); }
+  };
+  if ($('#coverReset')) $('#coverReset').onclick = () => safely(store.updateTrip(state.id, { cover: '' })).then(() => toast('已改回第一張照片'));
   $('#printRecap').onclick = () => window.print();
   $('#shareRecap').onclick = async () => {
     const url = location.origin + location.pathname + location.search + '#r=' + state.id;
