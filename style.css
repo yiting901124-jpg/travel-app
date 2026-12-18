@@ -54,6 +54,17 @@ button.danger { color: var(--neg); }
 .trip-card { width: 100%; text-align: left; display: grid; gap: 4px; border-radius: var(--radius); padding: 16px; }
 .trip-card strong { font-size: 1.1rem; }
 .trip-card span { color: var(--muted); font-size: .85rem; }
+.trip-row { position: relative; }
+.trip-row .trip-card { padding-right: 56px; }
+.trip-del { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.trip-del .ico { width: 22px; height: 22px; }
+.trip-del:active { color: var(--neg); }
+.del-name { margin: 0; line-height: 1.5; }
+.del-name small { color: var(--muted); }
+.del-opt { display: grid; gap: 4px; text-align: left; border-radius: 14px; padding: 12px 14px; width: 100%; }
+.del-opt small { color: var(--muted); font-size: .8rem; line-height: 1.4; }
+.del-opt.danger { border-color: var(--neg); }
+.del-opt.danger b { color: var(--neg); }
 
 /* 分頁列 */
 .tabbar {
@@ -472,3 +483,4 @@ label:has(> .ap-list) { position: relative; }
 .prep-tabs button small { font-size: .75rem; opacity: .8; font-weight: 500; }
 .prep-list { margin-top: 8px; }
 .empty-pack .row { justify-content: center; margin-top: 10px; }
+.topbar [hidden] { display: none !important; }

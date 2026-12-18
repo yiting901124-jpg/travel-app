@@ -178,14 +178,15 @@ function showHome() {
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
       <ul class="trip-list">
         ${trips.map(t => `
-          <li><button class="trip-card" data-id="${esc(t.id)}">
+          <li class="trip-row"><button class="trip-card" data-id="${esc(t.id)}">
             <strong>${esc(t.name)}</strong>
             <span>${esc(t.start)} ～ ${esc(t.end)}</span>
-          </button></li>`).join('')}
+          </button><button class="icon-btn trip-del" data-del="${esc(t.id)}" aria-label="刪除旅程">${ico('trash')}</button></li>`).join('')}
       </ul>
       <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
+  $('#view').querySelectorAll('.trip-del').forEach(b => b.onclick = () => askDeleteTrip(trips.find(t => t.id === b.dataset.del)));
   $('#newTrip').onclick = newTrip;
   const si = $('#signInBtn'); if (si) si.onclick = signIn;
   const so = $('#signOutBtn'); if (so) so.onclick = signOutGoogle;
@@ -318,6 +319,33 @@ function bindDayStrip() {
   if (active) active.parentElement.scrollLeft = active.offsetLeft - active.parentElement.clientWidth / 2 + active.clientWidth / 2;
 }
 
+/* 刪除旅程：先選「只從列表移除」或「永久刪除」，永久刪除要再確認一次 */
+function askDeleteTrip(t) {
+  if (!t) return;
+  openDialog({
+    title: '刪除旅程',
+    okText: '關閉',
+    body: `
+      <p class="del-name"><strong>${esc(t.name)}</strong><br><small>${esc(t.start)} ～ ${esc(t.end)}</small></p>
+      <button type="button" class="del-opt" id="delForget"><b>只從我的列表移除</b><small>旅伴還看得到；之後用分享連結可以再加回來。</small></button>
+      <button type="button" class="del-opt danger" id="delForever"><b>永久刪除整趟旅程</b><small>行程、記帳、清單、訂位、日記和照片都會刪掉，所有旅伴都看不到，無法復原。</small></button>`,
+  });
+  $('#dialogCancel').hidden = true;
+  $('#delForget').onclick = () => {
+    if (!confirm(`確定要把「${t.name}」從你的列表移除嗎？`)) return;
+    $('#dialog').close('cancel');
+    local.forget(t.id); showHome(); toast('已從列表移除');
+  };
+  $('#delForever').onclick = async () => {
+    if (!confirm(`確定要永久刪除「${t.name}」嗎？`)) return;
+    if (!confirm('再確認一次：刪除後所有資料都無法復原，真的要刪除嗎？')) return;
+    $('#dialog').close('cancel');
+    toast('刪除中…');
+    try { await store.deleteTrip(t.id); } catch (e) { console.error(e); toast('刪除失敗：' + (e.code || e.message)); return; }
+    local.forget(t.id); showHome(); toast(`已刪除「${t.name}」`);
+  };
+}
+
 /* ---------- 旅程設定與分享 ---------- */
 function editTrip() {
   const t = info();
@@ -327,6 +355,7 @@ function editTrip() {
       <label>旅伴（每行一位）<textarea name="members" rows="4">${esc(t.members.join('\n'))}</textarea></label>
       <p class="hint">你目前是「${esc(me())}」。<button type="button" id="switchMe" class="link">換人</button></p>`,
     onDelete: async () => {
+      if (!confirm('再確認一次：整趟旅程的所有資料都會刪掉、所有旅伴都看不到，無法復原。真的要刪除嗎？')) return;
       await safely(store.deleteTrip(state.id));
       local.forget(state.id);
       showHome();
