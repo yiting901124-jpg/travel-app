@@ -1929,7 +1929,7 @@ function moveCard(b) {
   return `
   <article class="bk" data-id="${b.id}">
     <div class="bk-top"><span class="mode">${ico(m.icon)} ${m.label}</span>${b.leg ? `<span class="leg-tag">${esc(b.leg)}</span>` : ''} <small>${b.date ? fmtDay(b.date) : ''}</small></div>
-    ${info().members.length > 1 ? ridersTag(b) : ''}
+    ${ridersTag(b)}
     <div class="route">
       <div class="end">${big(b.from)}<small>${esc(b.fromName || '')}</small></div>
       <div class="mid"><i></i>${b.duration ? `${m.dur || ''}約 ${esc(b.duration)}` : ''}</div>
@@ -2091,6 +2091,9 @@ function bookingForm(b) {
       <label>交通工具<select name="mode" id="modeSel">${Object.entries(MODES).map(([k, m]) => `<option value="${k}" ${k === mode ? 'selected' : ''}>${m.label}</option>`).join('')}</select></label>
       <label>行程<select name="leg">${['', '去程', '回程', '轉乘', '當地移動'].map(x => `<option value="${x}" ${x === (b.leg || '') ? 'selected' : ''}>${x || '—'}</option>`).join('')}</select></label>
     </div>
+    <fieldset class="riders-pick"><legend>誰搭這班？（沒搭的取消勾選）</legend>${info().members.map(n => `
+      <label class="check"><input type="checkbox" name="riders" value="${esc(n)}" ${!b.riders || !b.riders.length || b.riders.includes(n) ? 'checked' : ''} /> ${esc(n)}</label>`).join('')}
+      <input name="newRiders" class="riders-new" placeholder="＋ 加旅伴（多位用空格隔開）" /></fieldset>
     <label>日期<input type="date" name="date" value="${v('date')}" /></label>
     <div class="grid2">${row('co', 'airline', '')}${row('no', 'flightNo', '', 'autocapitalize="characters"')}</div>
     <div class="grid2">${row('from', 'from', '')}${row('fromN', 'fromName', '補充說明', 'placeholder="可不填"')}</div>
@@ -2100,8 +2103,6 @@ function bookingForm(b) {
     <div class="grid2">${row('fromT', 'fromTerminal', '')}${row('toT', 'toTerminal', '')}</div>
     <div class="grid2">${row('seat', 'seat', '')}${row('bag', 'baggage', '')}</div>
     <div class="grid2">${row('fare', 'fare', '')}${row('phone', 'phone', '電話', 'type="tel"')}</div>
-    ${info().members.length > 1 ? `<fieldset class="riders-pick"><legend>搭乘成員（沒搭的取消勾選）</legend>${info().members.map(n => `
-      <label class="check"><input type="checkbox" name="riders" value="${esc(n)}" ${!b.riders || !b.riders.length || b.riders.includes(n) ? 'checked' : ''} /> ${esc(n)}</label>`).join('')}</fieldset>` : ''}
     ${inp('code', '確認碼 / 訂位代號', 'autocapitalize="characters"')}
     <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
   }
@@ -2275,9 +2276,16 @@ function editBooking(b, isNew) {
         data.type = 'transport';
         data.title = [data.airline, data.flightNo].filter(Boolean).join(' ') || `${data.from}→${data.to}`;
       }
-      if (kind === 'transport' && info().members.length > 1) {
-        const picked = fd.getAll('riders');
-        data.riders = !picked.length || picked.length >= info().members.length ? [] : picked;
+      if (kind === 'transport') {
+        const members = info().members;
+        const added = [...new Set((fd.get('newRiders') || '').split(/[\s,，、]+/).map(x => x.trim()).filter(x => x && !members.includes(x)))];
+        const all = [...members, ...added];
+        const picked = [...fd.getAll('riders'), ...added];
+        data.riders = !picked.length || picked.length >= all.length ? [] : picked;
+        return (async () => {
+          for (const n of added) await safely(store.addMember(state.id, n));
+          return safely(store.putItem(state.id, { ...b, ...data }));
+        })();
       }
       return safely(store.putItem(state.id, { ...b, ...data }));
     },
