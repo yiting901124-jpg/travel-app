@@ -77,14 +77,17 @@ export const putItem = (tripId, item) => {
   const { id, ...data } = item;
   return setDoc(doc(sub(tripId, 'items'), id || newId()), data);
 };
-export const removeItem = (tripId, id) => deleteDoc(doc(sub(tripId, 'items'), id));
+// 刪除改成「移到垃圾桶」：只標記 deleted，旅伴都能從垃圾桶還原
+export const removeItem = (tripId, id) => updateDoc(doc(sub(tripId, 'items'), id), { deleted: Date.now() });
+export const restoreItem = (tripId, id) => updateDoc(doc(sub(tripId, 'items'), id), { deleted: 0 });
 export const patchItem = (tripId, id, data) => updateDoc(doc(sub(tripId, 'items'), id), data);
 
 export const setDiary = (tripId, day, data) => setDoc(doc(sub(tripId, 'diary'), day), data, { merge: true });
 
 export const addPhoto = (tripId, photo) => setDoc(doc(sub(tripId, 'photos'), newId()), photo);
 export const patchPhoto = (tripId, id, data) => updateDoc(doc(sub(tripId, 'photos'), id), data);
-export const removePhoto = (tripId, id) => deleteDoc(doc(sub(tripId, 'photos'), id));
+export const removePhoto = (tripId, id) => updateDoc(doc(sub(tripId, 'photos'), id), { deleted: Date.now() });
+export const restorePhoto = (tripId, id) => updateDoc(doc(sub(tripId, 'photos'), id), { deleted: 0 });
 
 // 「我的日記」：存在 users/{自己的uid}/trips/{旅程}/ 底下，資料庫規則只允許本人讀寫
 const privCol = (tripId, name) => collection(db, 'users', auth.currentUser.uid, 'trips', tripId, name);
@@ -103,17 +106,17 @@ async function deletePrivate(tripId) {
 
 // 訂閱整個旅程；任何旅伴改了東西，onChange 都會拿到最新的完整資料
 export function watchTrip(id, onChange, onError) {
-  const data = { id, info: null, items: [], diary: {}, photos: [], privClips: [], privNotes: {}, privError: null };
+  const data = { id, info: null, items: [], trashItems: [], diary: {}, photos: [], trashPhotos: [], privClips: [], privNotes: {}, privError: null };
   const ready = { info: false, items: false, diary: false, photos: false, privClips: false, privNotes: false };
   const emit = key => { ready[key] = true; if (Object.values(ready).every(Boolean)) onChange(data); };
   const list = snap => snap.docs.map(d => ({ id: d.id, ...d.data() }));
   const unsubs = [
     onSnapshot(tripRef(id), s => { data.info = s.exists() ? s.data() : null; emit('info'); }, onError),
-    onSnapshot(sub(id, 'items'), s => { data.items = list(s); emit('items'); }, onError),
+    onSnapshot(sub(id, 'items'), s => { const all = list(s); data.items = all.filter(x => !x.deleted); data.trashItems = all.filter(x => x.deleted); emit('items'); }, onError),
     onSnapshot(sub(id, 'diary'), s => {
       data.diary = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); emit('diary');
     }, onError),
-    onSnapshot(sub(id, 'photos'), s => { data.photos = list(s); emit('photos'); }, onError),
+    onSnapshot(sub(id, 'photos'), s => { const all = list(s); data.photos = all.filter(x => !x.deleted); data.trashPhotos = all.filter(x => x.deleted); emit('photos'); }, onError),
     // 私人資料讀不到（例如規則還沒更新）時不擋住整個旅程
     onSnapshot(privCol(id, 'clips'), s => { data.privClips = list(s); data.privError = null; emit('privClips'); },
       e => { console.warn('private clips', e); data.privError = e.code || e.message; emit('privClips'); }),
@@ -317,6 +320,11 @@ export async function loadProfile() {
   if (!account()) return null;
   const snap = await getDoc(profileRef());
   return snap.exists() ? snap.data() : { trips: [], names: {} };
+}
+// 即時同步：另一台裝置（手機/電腦）新增旅程時，這裡馬上收到
+export function watchProfile(cb) {
+  if (!account()) return () => {};
+  return onSnapshot(profileRef(), s => { if (s.exists()) cb(s.data()); }, e => console.warn('profile watch', e));
 }
 export async function saveProfile(data) {
   if (!account()) return;

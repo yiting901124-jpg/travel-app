@@ -529,3 +529,21 @@ html[data-theme=coral] {
 .reel-btn { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
 .rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #E5484D; box-shadow: 0 0 0 3px rgba(229,72,77,.2); animation: rec 1.4s ease-in-out infinite; }
 @keyframes rec { 50% { opacity: .35; } }
+
+/* 左滑移到垃圾桶 */
+.trip-row { overflow: hidden; border-radius: var(--radius); }
+.trip-row .trip-card { position: relative; z-index: 1; touch-action: pan-y; padding-right: 16px; }
+.trip-swipe-del { position: absolute; inset: 0 0 0 auto; width: 104px; border: 0; border-radius: var(--radius); background: var(--neg); color: #fff; display: grid; place-items: center; align-content: center; gap: 4px; font-size: .78rem; padding: 0; }
+.trip-swipe-del .ico { width: 24px; height: 24px; margin: 0 auto; }
+.swipe-hint { margin: 8px 2px 0; }
+.trash-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.trash-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.trash-list li > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.trash-list strong { font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-list small { color: var(--muted); font-size: .75rem; }
+.trash-list img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
+.trash-list .tk { flex: none; font-size: .72rem; background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 4px 6px; }
+.trash-list button { flex: none; padding: 6px 14px; }
+.trash-entry { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
+.trash-entry .ico, #tripTrashBtn .ico { width: 18px; height: 18px; }
+#tripTrashBtn { display: inline-flex; align-items: center; gap: 6px; }

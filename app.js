@@ -51,6 +51,17 @@ const local = {
     if (JSON.stringify(old) !== JSON.stringify(list)) syncProfile();
   },
   forget(id) { localStorage.setItem('joinedTrips', JSON.stringify(local.trips().filter(t => t.id !== id))); syncProfile(); },
+  trash() { return JSON.parse(localStorage.getItem('tripTrash') || '[]'); },
+  toTrash(t) {
+    localStorage.setItem('tripTrash', JSON.stringify([{ ...t, removed: Date.now() }, ...local.trash().filter(x => x.id !== t.id)]));
+    local.forget(t.id);
+  },
+  restore(id) {
+    const t = local.trash().find(x => x.id === id); if (!t) return;
+    localStorage.setItem('tripTrash', JSON.stringify(local.trash().filter(x => x.id !== id)));
+    local.remember(t.id, t.name, t.start, t.end);
+  },
+  dropTrash(id) { localStorage.setItem('tripTrash', JSON.stringify(local.trash().filter(x => x.id !== id))); syncProfile(); },
   me(id) { return localStorage.getItem('me:' + id) || ''; },
   setMe(id, name) { localStorage.setItem('me:' + id, name); syncProfile(); },
   names() {
@@ -66,24 +77,36 @@ let syncTimer;
 function syncProfile() {
   if (!store.account()) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => store.saveProfile({ trips: local.trips(), names: local.names() }).catch(e => console.warn('profile sync', e)), 800);
+  syncTimer = setTimeout(() => store.saveProfile({ trips: local.trips(), names: local.names(), trash: local.trash() }).catch(e => console.warn('profile sync', e)), 800);
 }
 
 // 登入後：把帳號裡的資料和這支手機的資料合併
-async function pullProfile() {
-  const prof = await store.loadProfile();
+async function pullProfile(given) {
+  const prof = given || await store.loadProfile();
   if (!prof) return;
+  const trash = [...local.trash(), ...(prof.trash || []).filter(t => !local.trash().some(m => m.id === t.id) && !local.trips().some(m => m.id === t.id))];
+  localStorage.setItem('tripTrash', JSON.stringify(trash));
   const mine = local.trips();
-  const merged = [...mine, ...(prof.trips || []).filter(t => !mine.some(m => m.id === t.id))];
+  const merged = [...mine, ...(prof.trips || []).filter(t => !mine.some(m => m.id === t.id) && !trash.some(x => x.id === t.id))];
   localStorage.setItem('joinedTrips', JSON.stringify(merged));
   for (const [id, name] of Object.entries(prof.names || {})) if (!local.me(id) && name) localStorage.setItem('me:' + id, name);
-  await store.saveProfile({ trips: local.trips(), names: local.names() });
+  if (!given) await store.saveProfile({ trips: local.trips(), names: local.names(), trash: local.trash() });
+}
+let unwatchProfile = () => {};
+function startProfileWatch() {
+  unwatchProfile();
+  unwatchProfile = store.watchProfile(prof => {
+    const before = JSON.stringify(local.trips());
+    pullProfile(prof);
+    if (!state.id && JSON.stringify(local.trips()) !== before) showHome();
+  });
 }
 
 async function signIn() {
   try {
     await store.googleSignIn();
     await pullProfile();
+    startProfileWatch();
     toast('已登入，換手機用同一個 Google 帳號登入就能找回旅程');
   } catch (e) {
     console.error(e);
@@ -99,6 +122,7 @@ async function signIn() {
 
 async function signOutGoogle() {
   if (!confirm('登出後，這支手機上的旅程列表會清掉（旅程本身不會刪除，重新登入就會回來）。確定要登出嗎？')) return;
+  unwatchProfile(); unwatchProfile = () => {};
   await store.googleSignOut();
   local.clear();
   showHome();
@@ -201,16 +225,23 @@ function showHome() {
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
       <ul class="trip-list">
         ${trips.map(t => `
-          <li class="trip-row"><button class="trip-card" data-id="${esc(t.id)}">
+          <li class="trip-row"><button class="trip-swipe-del" data-del="${esc(t.id)}">${ico('trash')}<span>移到垃圾桶</span></button>
+            <button class="trip-card" data-id="${esc(t.id)}">
             <strong>${esc(t.name)}</strong>
             <span>${esc(t.start)} ～ ${esc(t.end)}</span>
-          </button><button class="icon-btn trip-del" data-del="${esc(t.id)}" aria-label="刪除旅程">${ico('trash')}</button></li>`).join('')}
+          </button></li>`).join('')}
       </ul>
-      <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
+      ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
+      <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button>
+        ${local.trash().length ? `<button id="tripTrashBtn">${ico('trash')} 垃圾桶（${local.trash().length}）</button>` : ''}</div>
       <div class="card theme-card" style="margin-top:22px"><h3>介面配色</h3>${themePicker()}</div>
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
-  $('#view').querySelectorAll('.trip-del').forEach(b => b.onclick = () => askDeleteTrip(trips.find(t => t.id === b.dataset.del)));
+  bindSwipe($('#view'), id => {
+    const t = trips.find(x => x.id === id); if (!t) return;
+    local.toTrash(t); showHome(); toast(`已把「${t.name}」移到垃圾桶`);
+  });
+  const tb = $('#tripTrashBtn'); if (tb) tb.onclick = showTripTrash;
   $('#newTrip').onclick = newTrip;
   bindThemePicker($('#view'));
   const si = $('#signInBtn'); if (si) si.onclick = signIn;
@@ -344,31 +375,76 @@ function bindDayStrip() {
   if (active) active.parentElement.scrollLeft = active.offsetLeft - active.parentElement.clientWidth / 2 + active.clientWidth / 2;
 }
 
-/* 刪除旅程：先選「只從列表移除」或「永久刪除」，永久刪除要再確認一次 */
-function askDeleteTrip(t) {
-  if (!t) return;
+/* 旅程卡左滑露出「移到垃圾桶」 */
+function bindSwipe(root, onDelete) {
+  const OPEN = 104;
+  root.querySelectorAll('.trip-row').forEach(row => {
+    const card = row.querySelector('.trip-card');
+    let x0 = 0, y0 = 0, dx = 0, base = 0, drag = false, decided = false, horiz = false;
+    const set = (v, anim) => { card.style.transition = anim ? 'transform .2s' : 'none'; card.style.transform = `translateX(${v}px)`; };
+    const closeOthers = () => root.querySelectorAll('.trip-row.open').forEach(r => { if (r !== row) { r.classList.remove('open'); r.querySelector('.trip-card').style.transform = ''; } });
+    card.addEventListener('pointerdown', e => { drag = true; decided = false; horiz = false; x0 = e.clientX; y0 = e.clientY; dx = 0; base = row.classList.contains('open') ? -OPEN : 0; });
+    card.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const mx = e.clientX - x0, my = e.clientY - y0;
+      if (!decided && (Math.abs(mx) > 8 || Math.abs(my) > 8)) { decided = true; horiz = Math.abs(mx) > Math.abs(my); if (horiz) { card.setPointerCapture(e.pointerId); closeOthers(); } }
+      if (!horiz) return;
+      dx = mx; set(Math.min(0, Math.max(-OPEN - 30, base + dx)));
+    });
+    const end = () => {
+      if (!drag) return; drag = false;
+      if (!horiz) return;
+      const open = base + dx < -OPEN / 2;
+      row.classList.toggle('open', open); set(open ? -OPEN : 0, true);
+      card.dataset.swiped = '1'; setTimeout(() => { delete card.dataset.swiped; }, 50);
+    };
+    card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
+    card.addEventListener('click', e => {
+      if (card.dataset.swiped || row.classList.contains('open')) { e.stopImmediatePropagation(); e.preventDefault(); if (!card.dataset.swiped) { row.classList.remove('open'); set(0, true); } }
+    }, true);
+    row.querySelector('.trip-swipe-del').onclick = () => onDelete(row.querySelector('.trip-swipe-del').dataset.del);
+  });
+}
+
+/* 首頁垃圾桶：被移除的旅程（資料都還在，可以還原） */
+function showTripTrash() {
+  const list = local.trash();
   openDialog({
-    title: '刪除旅程',
+    title: '垃圾桶',
     okText: '關閉',
-    body: `
-      <p class="del-name"><strong>${esc(t.name)}</strong><br><small>${esc(t.start)} ～ ${esc(t.end)}</small></p>
-      <button type="button" class="del-opt" id="delForget"><b>只從我的列表移除</b><small>旅伴還看得到；之後用分享連結可以再加回來。</small></button>
-      <button type="button" class="del-opt danger" id="delForever"><b>永久刪除整趟旅程</b><small>行程、記帳、清單、訂位、日記和照片都會刪掉，所有旅伴都看不到，無法復原。</small></button>`,
+    body: list.length ? `<p class="hint" style="margin:0">移到這裡的旅程資料都還在，旅伴也照常看得到。按「還原」就會回到你的旅程列表。</p>
+      <ul class="trash-list">${list.map(t => `<li><div><strong>${esc(t.name)}</strong><small>${esc(t.start)} ～ ${esc(t.end)}・${new Date(t.removed).toLocaleDateString()} 移除</small></div>
+        <button type="button" data-restore="${esc(t.id)}">還原</button></li>`).join('')}</ul>` : '<p class="empty">垃圾桶是空的</p>',
   });
   $('#dialogCancel').hidden = true;
-  $('#delForget').onclick = () => {
-    if (!confirm(`確定要把「${t.name}」從你的列表移除嗎？`)) return;
-    $('#dialog').close('cancel');
-    local.forget(t.id); showHome(); toast('已從列表移除');
-  };
-  $('#delForever').onclick = async () => {
-    if (!confirm(`確定要永久刪除「${t.name}」嗎？`)) return;
-    if (!confirm('再確認一次：刪除後所有資料都無法復原，真的要刪除嗎？')) return;
-    $('#dialog').close('cancel');
-    toast('刪除中…');
-    try { await store.deleteTrip(t.id); } catch (e) { console.error(e); toast('刪除失敗：' + (e.code || e.message)); return; }
-    local.forget(t.id); showHome(); toast(`已刪除「${t.name}」`);
-  };
+  document.querySelectorAll('#dialogBody [data-restore]').forEach(b => b.onclick = () => {
+    local.restore(b.dataset.restore); $('#dialog').close('cancel'); showHome(); toast('已還原');
+  });
+}
+
+/* 旅程內的垃圾桶：刪掉的行程、記帳、清單、訂位、片段 */
+const TRASH_KIND = { plan: '行程', expense: '記帳', pack: '準備清單', booking: '訂位' };
+function showItemTrash() {
+  const items = (state.data.trashItems || []).map(x => ({ src: 'item', id: x.id, at: x.deleted, kind: TRASH_KIND[x.kind] || '項目',
+    name: x.title || x.name || x.flightNo || [x.from, x.to].filter(Boolean).join(' → ') || '（未命名）', sub: [x.day || x.date, x.amount ? money(x.amount, x.currency || '') : ''].filter(Boolean).join('・') }));
+  const photos = (state.data.trashPhotos || []).map(x => ({ src: 'photo', id: x.id, at: x.deleted, kind: x.type === 'video' ? '影片' : '照片',
+    name: x.caption || (x.type === 'video' ? '影片片段' : '照片'), sub: [x.day, x.by].filter(Boolean).join('・'), thumb: x.type === 'video' ? x.poster : x.src }));
+  const all = [...items, ...photos].sort((a, b) => b.at - a.at);
+  openDialog({
+    title: '這趟旅程的垃圾桶',
+    okText: '關閉',
+    body: all.length ? `<p class="hint" style="margin:0">刪掉的東西都會先放在這裡，全部旅伴都看得到，按「還原」就會放回原處。</p>
+      <ul class="trash-list">${all.map(x => `<li>${x.thumb ? `<img src="${x.thumb}" alt="" />` : `<span class="tk">${x.kind}</span>`}
+        <div><strong>${esc(x.name)}</strong><small>${x.thumb ? x.kind + '・' : ''}${esc(x.sub)}${x.sub ? '・' : ''}${new Date(x.at).toLocaleDateString()} 刪除</small></div>
+        <button type="button" data-r="${x.src}:${x.id}">還原</button></li>`).join('')}</ul>` : '<p class="empty">垃圾桶是空的</p>',
+  });
+  $('#dialogCancel').hidden = true;
+  document.querySelectorAll('#dialogBody [data-r]').forEach(b => b.onclick = async () => {
+    const [src, id] = b.dataset.r.split(':');
+    b.disabled = true;
+    await safely(src === 'item' ? store.restoreItem(state.id, id) : store.restorePhoto(state.id, id));
+    b.closest('li').remove(); toast('已還原');
+  });
 }
 
 /* ---------- 旅程設定與分享 ---------- */
@@ -379,12 +455,11 @@ function editTrip() {
     body: tripFields(t) + `
       <label>旅伴（每行一位）<textarea name="members" rows="4">${esc(t.members.join('\n'))}</textarea></label>
       <p class="hint">你目前是「${esc(me())}」。<button type="button" id="switchMe" class="link">換人</button></p>
-      <label>介面配色（只影響這台裝置）</label>${themePicker()}`,
+      <label>介面配色（只影響這台裝置）</label>${themePicker()}
+      <button type="button" id="itemTrashBtn" class="trash-entry">${ico('trash')} 這趟旅程的垃圾桶（${(state.data.trashItems || []).length + (state.data.trashPhotos || []).length}）</button>`,
     onDelete: async () => {
-      if (!confirm('再確認一次：整趟旅程的所有資料都會刪掉、所有旅伴都看不到，無法復原。真的要刪除嗎？')) return;
-      await safely(store.deleteTrip(state.id));
-      local.forget(state.id);
-      showHome();
+      local.toTrash({ id: state.id, name: t.name, start: t.start, end: t.end });
+      showHome(); toast(`已把「${t.name}」移到垃圾桶，可以從首頁的垃圾桶還原`);
     },
     onOk: async fd => {
       const data = readTripFields(fd);
@@ -395,6 +470,8 @@ function editTrip() {
   });
   $('#switchMe').onclick = () => { $('#dialog').close('cancel'); local.setMe(state.id, ''); askWhoAmI(); };
   bindThemePicker($('#dialogBody'));
+  $('#itemTrashBtn').onclick = () => { $('#dialog').close('cancel'); showItemTrash(); };
+  $('#dialogDelete').textContent = '移到垃圾桶';
 }
 
 async function share() {
@@ -2287,8 +2364,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
     $('#view').innerHTML = `<section><p class="empty">連不上雲端資料庫：${esc(e.message)}</p></section>`;
     return;
   }
-  if (store.account()) await pullProfile().catch(e => console.warn('profile', e));
-  if (location.search.includes('emulator')) window.__test = { pullProfile, showHome, local };
+  if (store.account()) { await pullProfile().catch(e => console.warn('profile', e)); startProfileWatch(); }
+  if (location.search.includes('emulator')) window.__test = { pullProfile, showHome, local, startProfileWatch };
   window.addEventListener('hashchange', route);
   if (/[tr]=/.test(location.hash)) route(); else showHome();
 })();
