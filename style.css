@@ -236,6 +236,12 @@ cite { display: block; margin-top: 6px; color: var(--muted); font-size: .8rem; f
   .topbar, .tabbar, .no-print, #toast { display: none !important; }
   body { padding: 0; background: #fff; }
   .recap-day { break-inside: avoid; }
+  /* PDF 封面：不印照片（瀏覽器常把背景圖印成黑色），改用目前主題色 */
+  .recap-hero { background: linear-gradient(135deg, var(--accent), var(--accent-deep, #3f6743)) !important; min-height: 160px; border-radius: 16px;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #fff !important; }
+  .recap-hero h2, .recap-hero p { color: #fff !important; text-shadow: none; }
+  .recap-stats { background: var(--accent-soft) !important; border-radius: 12px; margin-top: 10px; border: 0;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 /* AI 匯入 */
