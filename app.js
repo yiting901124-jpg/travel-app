@@ -117,6 +117,20 @@ const DEFAULT_PACKING = {
   '藥品': ['常備藥', 'OK 繃'],
 };
 
+// 行前待辦：出發前要「做」的事（不是要帶的東西）
+const DEFAULT_TODO = {
+  '證件與保險': ['確認護照效期（6 個月以上）', '辦旅遊平安險', '填 Visit Japan Web'],
+  '錢與網路': ['換外幣', '開通信用卡海外刷卡', '買網卡 / eSIM'],
+  '交通與住宿': ['線上報到 / 選位', '確認住宿訂單', '買交通票券'],
+  '出門前': ['確認天氣', '倒垃圾、關電源', '告訴家人行程'],
+};
+const listOf = it => it.list === 'todo' ? 'todo' : 'pack';
+const seedItems = (template, list, owner = '') => {
+  let order = 0;
+  return Object.entries(template).flatMap(([category, names]) =>
+    names.map(name => ({ kind: 'pack', list, name, category, done: false, who: '', ...(owner ? { owner } : {}), created: Date.now() + order++ })));
+};
+
 /* ---------- 對話框 ---------- */
 function openDialog({ title, body, onOk, onDelete, okText = '儲存', cancel = true }) {
   const dlg = $('#dialog');
@@ -188,9 +202,7 @@ function newTrip() {
       const t = readTripFields(fd);
       const name = fd.get('me').trim();
       t.members = [name];
-      let order = 0;
-      const items = Object.entries(DEFAULT_PACKING).flatMap(([category, names]) =>
-        names.map(n => ({ kind: 'pack', name: n, category, done: false, who: '', created: Date.now() + order++ })));
+      const items = [...seedItems(DEFAULT_TODO, 'todo'), ...seedItems(DEFAULT_PACKING, 'pack')];
       try {
         const id = await store.createTrip(t, items);
         local.setMe(id, name);
@@ -664,10 +676,15 @@ const packList = () => itemsOf('pack').filter(p => (p.owner || '') === packOwner
 
 function renderPack() {
   const mine = state.packView === 'mine';
-  const packing = packList();
-  const cats = [...new Set(packing.map(p => p.category))];
-  const done = packing.filter(p => p.done).length;
-  const pct = packing.length ? Math.round(done / packing.length * 100) : 0;
+  const all = packList();
+  const LISTS = [
+    { key: 'todo', title: '行前待辦', icon: 'calendar', addText: '新增待辦', empty: '出發前要辦的事，例如換外幣、買網卡', tpl: DEFAULT_TODO },
+    { key: 'pack', title: '行李準備', icon: 'pack', addText: '新增物品', empty: '要帶的東西，例如護照、充電器', tpl: DEFAULT_PACKING },
+  ];
+  const stat = arr => ({ done: arr.filter(p => p.done).length, total: arr.length });
+  const total = stat(all);
+  const pct = total.total ? Math.round(total.done / total.total * 100) : 0;
+  const cheer = !total.total ? '先加入要準備的項目吧' : pct === 100 ? '全部準備好了，出發吧！' : pct >= 70 ? '快好了，再加把勁' : pct >= 30 ? '準備進行中' : '慢慢來，一項一項打勾';
   $('#view').innerHTML = `
     <section>
       <div class="segmented">
@@ -676,62 +693,87 @@ function renderPack() {
       </div>
       <p class="hint">${mine
         ? `只有「${esc(me())}」會看到這份清單，其他旅伴各有自己的。`
-        : '全部旅伴一起看同一份，適合充電器、藥品等共用物品，可指定誰負責帶。'}</p>
-      ${mine && !packing.length ? `
-        <div class="card empty-pack">
-          <p>你的清單還是空的。</p>
-          <button class="primary" id="useTemplate">帶入常用物品</button>
-        </div>` : `
-      <div class="card progress">
-        <div><strong>${done} / ${packing.length}</strong> 已打包</div>
+        : '全部旅伴一起看同一份，可以指定誰負責。'}</p>
+      <div class="card progress prep-progress">
+        <div class="prep-head"><div><small>整體準備進度</small><strong>${pct}%</strong></div>
+          <span class="prep-count">${total.done} / ${total.total} 項完成</span></div>
         <div class="bar"><span style="width:${pct}%"></span></div>
-      </div>`}
-      ${cats.map(c => `
-        <h3>${esc(c)}</h3>
-        <ul class="pack">${packing.filter(p => p.category === c).map(p => `
-          <li class="${p.done ? 'done' : ''}">
-            <label><input type="checkbox" data-id="${p.id}" ${p.done ? 'checked' : ''} /><span>${esc(p.name)}</span>
-            ${p.who && !mine ? `<small class="who">${esc(p.who)}</small>` : ''}</label>
-            <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">${ico('edit')}</button>
-          </li>`).join('')}
-        </ul>`).join('')}
-      <div class="row">
-        <button class="primary fab" id="addPack">＋ 新增物品</button>
-        ${done ? '<button id="resetPack">全部取消勾選</button>' : ''}
+        <p class="prep-cheer">${cheer}</p>
+        <div class="prep-split">${LISTS.map(l => { const st = stat(all.filter(p => listOf(p) === l.key)); return `
+          <a href="#prep-${l.key}">${ico(l.icon)} ${l.title} <b>${st.done}/${st.total}</b></a>`; }).join('')}</div>
       </div>
+      ${LISTS.map(l => {
+        const items = all.filter(p => listOf(p) === l.key);
+        const st = stat(items);
+        const cats = [...new Set(items.map(p => p.category || '其他'))];
+        return `
+        <div class="prep-list" id="prep-${l.key}">
+          <h2>${ico(l.icon)} ${l.title} <small>${st.done} / ${st.total} 完成</small></h2>
+          ${items.length ? cats.map(c => `
+            <h3>${esc(c)}</h3>
+            <ul class="pack">${items.filter(p => (p.category || '其他') === c).map(p => `
+              <li class="${p.done ? 'done' : ''}">
+                <label><input type="checkbox" data-id="${p.id}" ${p.done ? 'checked' : ''} /><span>${esc(p.name)}</span>
+                ${p.who && !mine ? `<small class="who">${esc(p.who)}</small>` : ''}</label>
+                <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">${ico('edit')}</button>
+                <button class="icon-btn small" data-remove="${p.id}" aria-label="移除">${ico('close')}</button>
+              </li>`).join('')}
+            </ul>`).join('') : `
+            <div class="card empty-pack"><p>${l.empty}</p>
+              <button data-tpl="${l.key}">帶入常用項目</button></div>`}
+          <form class="quick-add" data-list="${l.key}">
+            <input name="name" placeholder="${l.addText}…" autocomplete="off" />
+            <button class="primary" aria-label="${l.addText}">＋</button>
+          </form>
+        </div>`;
+      }).join('')}
+      ${total.done ? '<div class="row"><button id="resetPack">全部取消勾選</button></div>' : ''}
     </section>`;
   document.querySelectorAll('.pack input[type=checkbox]').forEach(cb =>
     cb.onchange = () => safely(store.patchItem(state.id, cb.dataset.id, { done: cb.checked })));
   document.querySelectorAll('.pack [data-edit]').forEach(b =>
-    b.onclick = () => editPack(packing.find(p => p.id === b.dataset.edit), false));
-  $('#addPack').onclick = () => editPack({ kind: 'pack', name: '', category: cats[0] || '其他', done: false, who: '', owner: packOwner(), created: Date.now() }, true);
+    b.onclick = () => editPack(all.find(p => p.id === b.dataset.edit), false));
+  document.querySelectorAll('.pack [data-remove]').forEach(b => b.onclick = () => {
+    const it = all.find(p => p.id === b.dataset.remove);
+    safely(store.removeItem(state.id, it.id));
+    toast(`已移除「${it.name}」`);
+  });
+  document.querySelectorAll('.quick-add').forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const input = f.elements.namedItem('name'); const name = input.value.trim();
+    if (!name) { editPack({ kind: 'pack', list: f.dataset.list, name: '', category: '其他', done: false, who: '', owner: packOwner(), created: Date.now() }, true); return; }
+    safely(store.putItem(state.id, { kind: 'pack', list: f.dataset.list, name, category: '其他', done: false, who: '', ...(packOwner() ? { owner: packOwner() } : {}), created: Date.now() }));
+    input.value = '';
+  });
   document.querySelectorAll('.segmented button').forEach(b => b.onclick = () => { state.packView = b.dataset.view; render(); });
-  const tpl = $('#useTemplate');
-  if (tpl) tpl.onclick = async () => {
-    tpl.disabled = true;
-    const owner = me();
-    for (const [category, names] of Object.entries(DEFAULT_PACKING)) {
-      for (const name of names) await safely(store.putItem(state.id, { kind: 'pack', name, category, done: false, who: '', owner, created: Date.now() }));
-    }
-  };
+  document.querySelectorAll('[data-tpl]').forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    const l = LISTS.find(x => x.key === btn.dataset.tpl);
+    for (const it of seedItems(l.tpl, l.key, packOwner())) await safely(store.putItem(state.id, it));
+  });
+  document.querySelectorAll('.prep-split a').forEach(a => a.onclick = e => {
+    e.preventDefault(); document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   const reset = $('#resetPack');
-  if (reset) reset.onclick = () => packing.filter(p => p.done).forEach(p => safely(store.patchItem(state.id, p.id, { done: false })));
+  if (reset) reset.onclick = () => all.filter(p => p.done).forEach(p => safely(store.patchItem(state.id, p.id, { done: false })));
 }
 
 function editPack(p, isNew) {
-  const cats = [...new Set(itemsOf('pack').map(x => x.category))];
+  const cats = [...new Set(itemsOf('pack').filter(x => listOf(x) === listOf(p)).map(x => x.category))];
   const personal = !!p.owner;
+  const todo = listOf(p) === 'todo';
   openDialog({
-    title: isNew ? '新增物品' : '編輯物品',
+    title: isNew ? (todo ? '新增待辦' : '新增物品') : (todo ? '編輯待辦' : '編輯物品'),
     body: `
-      <label>物品<input name="name" required value="${esc(p.name)}" /></label>
+      <label>類型<select name="list"><option value="todo" ${todo ? 'selected' : ''}>行前待辦</option><option value="pack" ${todo ? '' : 'selected'}>行李準備</option></select></label>
+      <label>${todo ? '要做的事' : '物品'}<input name="name" required value="${esc(p.name)}" /></label>
       <label>分類<input name="category" list="catList" required value="${esc(p.category)}" />
         <datalist id="catList">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
-      ${personal ? '' : `<label>誰負責帶<select name="who"><option value="">—</option>${info().members.map(m =>
+      ${personal ? '' : `<label>誰負責<select name="who"><option value="">—</option>${info().members.map(m =>
         `<option ${m === p.who ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>`}`,
     onDelete: isNew ? null : () => safely(store.removeItem(state.id, p.id)),
     onOk: fd => safely(store.putItem(state.id, {
-      ...p, name: fd.get('name').trim(), category: fd.get('category').trim(), who: fd.get('who') || '',
+      ...p, list: fd.get('list'), name: fd.get('name').trim(), category: fd.get('category').trim(), who: fd.get('who') || '',
     })),
   });
 }

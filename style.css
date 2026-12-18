@@ -272,3 +272,22 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 .icon-btn.share .ico { width: 17px; height: 17px; }
 .b-icon .ico { width: 30px; height: 30px; color: var(--accent); }
 .account .avatar .ico { width: 22px; height: 22px; color: var(--accent); }
+
+/* 出發前準備清單 */
+.prep-progress .prep-head { display: flex; align-items: flex-end; justify-content: space-between; }
+.prep-progress small { display: block; color: var(--muted); font-size: .78rem; }
+.prep-progress strong { font-size: 1.9rem; line-height: 1.1; color: var(--accent); }
+.prep-count { color: var(--muted); font-size: .85rem; }
+.prep-cheer { margin: 8px 0 0; font-size: .85rem; color: var(--muted); }
+.prep-split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.prep-split a { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 12px; background: var(--bg); color: var(--ink); text-decoration: none; font-size: .85rem; }
+.prep-split a b { margin-left: auto; color: var(--accent); }
+.prep-list { margin-top: 22px; scroll-margin-top: 70px; }
+.prep-list h2 { display: flex; align-items: center; gap: 6px; font-size: 1.1rem; margin: 0 0 4px; }
+.prep-list h2 small { margin-left: auto; font-size: .78rem; font-weight: 400; color: var(--muted); }
+.prep-list h3 { margin: 12px 0 6px; }
+.quick-add { display: flex; gap: 8px; margin-top: 10px; }
+.quick-add input { flex: 1; }
+.quick-add button { width: 46px; flex: 0 0 auto; padding: 0; font-size: 1.2rem; }
+.pack .icon-btn.small[data-remove] { margin-left: -6px; }
+.icon-btn { display: inline-grid; place-items: center; padding: 0; }
