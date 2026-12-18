@@ -104,7 +104,7 @@ async function signOutGoogle() {
 }
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', diaryView: 'today', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -778,34 +778,81 @@ function editPack(p, isNew) {
   });
 }
 
-/* ---------- 每日照片與日記（每位旅伴各寫各的，不會互相蓋掉） ---------- */
+/* ---------- 日記：每天的片段（照片、3 秒影片，隔天看分格回顧） ---------- */
+const CLIP_SECONDS = 3;
+const MEMBER_COLORS = ['#5E8C61', '#E9A94B', '#C1453B', '#4F7F9C', '#8A6BB0', '#D07A4A', '#3E9C8F', '#B0577F'];
+const memberColor = name => MEMBER_COLORS[Math.max(0, info().members.indexOf(name)) % MEMBER_COLORS.length];
+const nowTime = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+const clipTime = c => c.time || nowTime(new Date(c.created || Date.now()));
+const clipsOf = day => state.data.photos.filter(p => p.day === day).sort((a, b) => clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
+const clipCover = c => (c.type === 'video' ? c.poster : c.src) || '';
+const HOUR_NAME = h => (h < 5 ? '深夜' : h < 11 ? '早上' : h < 14 ? '中午' : h < 17 ? '下午' : h < 19 ? '傍晚' : '晚上');
+
+function clipThumb(c, { cap = true } = {}) {
+  const media = c.type === 'video'
+    ? (c.poster ? `<img src="${c.poster}" alt="" loading="lazy" />` : `<video src="${c.src}" muted playsinline preload="metadata"></video>`)
+    : `<img src="${c.src}" alt="" loading="lazy" />`;
+  return `<div class="clip" data-clip="${c.id}">${media}
+    <span class="t">${esc(clipTime(c))}</span>${c.type === 'video' ? `<span class="vid">${CLIP_SECONDS} 秒</span>` : ''}
+    ${cap && c.caption ? `<span class="cap">${esc(c.caption)}</span>` : ''}</div>`;
+}
+
+// 依小時分組；每組最多 4 格，給回顧播放用
+function clipSteps(clips) {
+  const steps = [];
+  for (const c of clips) {
+    const h = clipTime(c).slice(0, 2);
+    const last = steps[steps.length - 1];
+    if (last && last.hour === h && last.clips.length < 4) last.clips.push(c);
+    else steps.push({ hour: h, clips: [c] });
+  }
+  return steps;
+}
+
 function renderDiary() {
+  if (state.diaryView === 'cal') return renderClipCalendar();
+  const days = dateList(info().start, info().end);
+  const clips = clipsOf(state.day);
+  const who = [...new Set(clips.map(c => c.by))];
+  const hours = [...new Set(clips.map(c => clipTime(c).slice(0, 2)))];
   const entries = state.data.diary[state.day]?.entries || {};
   const mine = entries[me()]?.text || '';
-  const others = Object.entries(entries).filter(([who, e]) => who !== me() && e.text);
-  const photos = state.data.photos.filter(p => p.day === state.day).sort((a, b) => a.created - b.created);
+  const others = Object.entries(entries).filter(([w, e]) => w !== me() && e.text);
   $('#view').innerHTML = `
     ${dayStrip()}
-    <section>
-      <button class="recap-btn" id="openRecap">${ico('book')} 看整趟旅程回顧</button>
-      ${others.map(([who, e]) => `
-        <div class="card diary-other"><small>${esc(who)}</small><p>${esc(e.text)}</p></div>`).join('')}
-      <label class="diary-label">${esc(me())} 的日記
-        <textarea id="diaryText" class="diary-text" rows="7" placeholder="今天發生了什麼事？">${esc(mine)}</textarea></label>
-      <p class="hint" id="saved">自動儲存，旅伴會即時看到</p>
-      <div class="photos">
-        ${photos.map(p => `
-          <figure>
-            <img src="${p.src}" alt="" loading="lazy" />
-            <button class="icon-btn small del" data-del="${p.id}" aria-label="刪除照片">${ico('close')}</button>
-            <input class="caption" data-cap="${p.id}" value="${esc(p.caption)}" placeholder="寫點說明…" />
-            <small class="by">${esc(p.by)}</small>
-          </figure>`).join('')}
-        <label class="add-photo">＋<br />加照片<input type="file" id="photoInput" accept="image/*" multiple hidden /></label>
+    <section class="moments">
+      <div class="segmented">
+        <button data-dv="today" class="active">今天的片段</button>
+        <button data-dv="cal">${ico('calendar')} 回顧日曆</button>
       </div>
-    </section>`;
+      <div class="daycard">
+        <b>${clips.length}</b>
+        <span>${clips.length ? `個片段・${who.length} 位旅伴<br>Day ${days.indexOf(state.day) + 1} 的回顧已經整理好` : `個片段<br>按下方「記錄此刻」拍下第一個`}</span>
+        ${clips.length ? `<button id="playDay">${ico('clock')} 播放</button>` : ''}
+      </div>
+      ${who.length ? `<div class="who-row">${who.map(w => `<span><b style="background:${memberColor(w)}">${esc(w.slice(0, 1))}</b>${esc(w)} ${clips.filter(c => c.by === w).length}</span>`).join('')}</div>` : ''}
+      ${hours.map(h => `
+        <div class="hour"><time>${h}:00</time><div class="clips">
+          ${clips.filter(c => clipTime(c).slice(0, 2) === h).map(c => `
+            <div>${clipThumb(c)}<div class="by"><b style="background:${memberColor(c.by)}"></b>${esc(c.by)}</div></div>`).join('')}
+        </div></div>`).join('')}
+      ${clips.length ? '' : `<div class="card empty-pack"><p>旅途中隨手拍照或錄 ${CLIP_SECONDS} 秒影片，<br>大家拍的片段會依時間排好，之後可以播成一支回顧影片。</p></div>`}
+      <details class="diary-box" ${mine || others.length ? 'open' : ''}>
+        <summary>${ico('edit')} 今天的日記</summary>
+        ${others.map(([w, e]) => `<div class="card diary-other"><small>${esc(w)}</small><p>${esc(e.text)}</p></div>`).join('')}
+        <label class="diary-label">${esc(me())} 的日記
+          <textarea id="diaryText" class="diary-text" rows="5" placeholder="今天發生了什麼事？">${esc(mine)}</textarea></label>
+        <p class="hint" id="saved">自動儲存，旅伴會即時看到</p>
+      </details>
+      <button class="recap-btn" id="openRecap">${ico('book')} 看整趟旅程回顧</button>
+    </section>
+    <button class="cap-btn" id="capture">${ico('camera')} 記錄此刻</button>`;
   bindDayStrip();
+  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
+  if ($('#playDay')) $('#playDay').onclick = () => openPlayer(state.day);
+  $('#capture').onclick = captureMenu;
   $('#openRecap').onclick = () => { state.tab = 'recap'; render(); window.scrollTo(0, 0); };
+  document.querySelectorAll('.moments [data-clip]').forEach(el => el.onclick = () => clipDialog(state.data.photos.find(p => p.id === el.dataset.clip)));
 
   const day = state.day;
   let timer;
@@ -820,23 +867,344 @@ function renderDiary() {
     timer = setTimeout(() => saveText(v), 600);
   };
   $('#diaryText').onblur = e => { clearTimeout(timer); if (e.target.value !== mine) saveText(e.target.value); };
-  document.querySelectorAll('.caption').forEach(inp =>
-    inp.onchange = () => safely(store.patchPhoto(state.id, inp.dataset.cap, { caption: inp.value })));
-  document.querySelectorAll('.photos img').forEach(img => img.onclick = () => {
-    $('#lightbox img').src = img.src; $('#lightbox').hidden = false;
+}
+
+function renderClipCalendar() {
+  const days = dateList(info().start, info().end);
+  const months = [...new Set(days.map(d => d.slice(0, 7)))];
+  const withClips = days.filter(d => clipsOf(d).length);
+  $('#view').innerHTML = `
+    <section class="moments">
+      <div class="segmented">
+        <button data-dv="today">今天的片段</button>
+        <button data-dv="cal" class="active">${ico('calendar')} 回顧日曆</button>
+      </div>
+      ${months.map(m => {
+        const [y, mo] = m.split('-').map(Number);
+        const first = new Date(y, mo - 1, 1).getDay();
+        const count = new Date(y, mo, 0).getDate();
+        return `
+        <h2 class="cal-title">${y} 年 ${mo} 月</h2>
+        <div class="cal">${'日一二三四五六'.split('').map(w => `<div class="w">${w}</div>`).join('')}
+          ${'<div></div>'.repeat(first)}
+          ${Array.from({ length: count }, (_, i) => {
+            const d = `${m}-${String(i + 1).padStart(2, '0')}`;
+            const cs = days.includes(d) ? clipsOf(d) : [];
+            const cover = cs.map(clipCover).find(Boolean);
+            return `<div class="d ${days.includes(d) ? 'trip' : ''} ${cover ? 'has' : ''}" ${days.includes(d) ? `data-go="${d}"` : ''}>
+              ${cover ? `<img src="${cover}" alt="" loading="lazy" />` : ''}<span>${i + 1}</span>${cs.length ? `<span class="n">${cs.length}</span>` : ''}</div>`;
+          }).join('')}
+        </div>`;
+      }).join('')}
+      <div class="recap-list">
+        ${withClips.length ? withClips.map(d => {
+          const cs = clipsOf(d);
+          const cover = cs.map(clipCover).find(Boolean);
+          const plan = itemsOf('plan').filter(p => p.day === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')).slice(0, 3).map(p => p.title);
+          return `<div class="row-card" data-go="${d}">${cover ? `<img src="${cover}" alt="" />` : '<span class="ph-empty"></span>'}
+            <div><b>Day ${days.indexOf(d) + 1}・${fmtDay(d)}</b><small>${cs.length} 個片段${plan.length ? '・' + esc(plan.join('、')) : ''}</small></div>
+            <button class="go" data-play="${d}">${ico('clock')} 播放</button></div>`;
+        }).join('') : '<p class="empty">還沒有片段。到「今天的片段」按「記錄此刻」開始記錄。</p>'}
+      </div>
+    </section>`;
+  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
+  document.querySelectorAll('[data-play]').forEach(b => b.onclick = e => { e.stopPropagation(); openPlayer(b.dataset.play); });
+  document.querySelectorAll('[data-go]').forEach(el => el.onclick = () => { state.day = el.dataset.go; state.diaryView = 'today'; render(); window.scrollTo(0, 0); });
+}
+
+/* ----- 拍攝與上傳 ----- */
+function captureMenu() {
+  openDialog({
+    title: '記錄此刻',
+    okText: '關閉',
+    cancel: false,
+    body: `
+      <div class="cap-menu">
+        <button type="button" id="cmPhoto">${ico('camera')}<span>拍照</span></button>
+        <button type="button" id="cmVideo">${ico('clock')}<span>錄 ${CLIP_SECONDS} 秒影片</span></button>
+        <button type="button" id="cmPick">${ico('book')}<span>從相簿選</span></button>
+      </div>
+      <p class="hint">影片會自動剪成 ${CLIP_SECONDS} 秒並壓縮，方便大家一起看。</p>
+      <input type="file" id="cmPhotoIn" accept="image/*" capture="environment" hidden />
+      <input type="file" id="cmPickIn" accept="image/*,video/*" multiple hidden />`,
   });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-    if (confirm('刪除這張照片？')) safely(store.removePhoto(state.id, b.dataset.del));
+  const close = () => $('#dialog').close('cancel');
+  $('#cmPhoto').onclick = () => $('#cmPhotoIn').click();
+  $('#cmPick').onclick = () => $('#cmPickIn').click();
+  $('#cmVideo').onclick = () => { close(); recordClip(); };
+  $('#cmPhotoIn').onchange = e => { const f = e.target.files[0]; close(); if (f) prepareFiles([f], true); };
+  $('#cmPickIn').onchange = e => { const fs = [...e.target.files]; close(); if (fs.length) prepareFiles(fs, false); };
+}
+
+async function prepareFiles(files, fromCamera) {
+  const ready = [];
+  for (const [i, f] of files.entries()) {
+    showBusy(files.length > 1 ? `處理中 ${i + 1} / ${files.length}…` : '處理中…');
+    try {
+      const time = fromCamera ? nowTime() : nowTime(new Date(f.lastModified || Date.now()));
+      if (f.type.startsWith('video/')) ready.push({ ...(await squeezeVideo(f)), time });
+      else ready.push({ type: 'photo', src: await shrink(f, 1280), time });
+    } catch (err) { console.error(err); toast('這個檔案無法使用：' + (err.message || err)); }
+  }
+  hideBusy();
+  if (ready.length === 1) captionDialog(ready[0]);
+  else for (const c of ready) await saveClip(c);
+  if (ready.length > 1) toast(`已加入 ${ready.length} 個片段`);
+}
+
+function captionDialog(clip) {
+  openDialog({
+    title: '加一句話',
+    okText: '儲存片段',
+    body: `
+      <div class="cap-preview">${clip.type === 'video' ? `<video src="${clip.src}" autoplay muted loop playsinline></video>` : `<img src="${clip.src}" alt="" />`}</div>
+      <label>說明（可不填）<input name="caption" maxlength="40" placeholder="例如：天守閣好壯觀" /></label>
+      <label>時間<input type="time" name="time" value="${esc(clip.time)}" /></label>`,
+    onOk: fd => saveClip({ ...clip, caption: (fd.get('caption') || '').trim(), time: fd.get('time') || clip.time }),
   });
-  $('#photoInput').onchange = async e => {
-    const files = [...e.target.files];
-    toast(`上傳 ${files.length} 張照片中…`);
-    for (const f of files) {
-      try {
-        await store.addPhoto(state.id, { day, src: await shrink(f), caption: '', by: me(), created: Date.now() });
-      } catch (err) { console.error(err); toast('照片上傳失敗：' + (err.code || err.message)); }
-    }
+}
+
+async function saveClip(c) {
+  const doc = { day: state.day, type: c.type, src: c.src, caption: c.caption || '', time: c.time, by: me(), created: Date.now() };
+  if (c.poster) doc.poster = c.poster;
+  if (doc.src.length + (doc.poster || '').length > 1_000_000) { toast('檔案太大，請換一個比較短或比較小的'); return; }
+  try { await store.addPhoto(state.id, doc); } catch (err) { console.error(err); toast('上傳失敗：' + (err.code || err.message)); }
+}
+
+const blobToDataUrl = blob => new Promise((resolve, reject) => {
+  const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob);
+});
+function pickVideoMime() {
+  const list = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
+  return list.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+}
+function frameToJpeg(source, w, h, max = 360) {
+  const s = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * s); c.height = Math.round(h * s);
+  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.7);
+}
+function recordStream(stream, ms, bitrate = 900_000) {
+  return new Promise((resolve, reject) => {
+    const mimeType = pickVideoMime();
+    const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: bitrate, audioBitsPerSecond: 48_000 });
+    const chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = () => resolve(new Blob(chunks, { type: rec.mimeType || mimeType || 'video/webm' }));
+    rec.onerror = e => reject(e.error || e);
+    rec.start(250);
+    setTimeout(() => rec.state !== 'inactive' && rec.stop(), ms);
+  });
+}
+
+// 相簿裡的影片：取前 3 秒、縮小重新錄一次，檔案才會夠小
+async function squeezeVideo(file) {
+  if (!window.MediaRecorder) throw new Error('這台裝置不支援影片處理');
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  Object.assign(v, { src: url, muted: true, playsInline: true });
+  v.setAttribute('playsinline', '');
+  await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('讀不到影片')); });
+  const s = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * s / 2) * 2; c.height = Math.round(v.videoHeight * s / 2) * 2;
+  const g = c.getContext('2d');
+  v.currentTime = 0.1;
+  await new Promise(res => { v.onseeked = res; setTimeout(res, 1500); });
+  const poster = frameToJpeg(v, v.videoWidth, v.videoHeight);
+  let on = true;
+  const draw = () => { if (!on) return; g.drawImage(v, 0, 0, c.width, c.height); requestAnimationFrame(draw); };
+  await v.play(); draw();
+  const blob = await recordStream(c.captureStream(30), CLIP_SECONDS * 1000, 700_000);
+  on = false; v.pause(); URL.revokeObjectURL(url);
+  return { type: 'video', src: await blobToDataUrl(blob), poster };
+}
+
+// 用相機直接錄 3 秒
+async function recordClip() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('這個瀏覽器不能直接錄影，請改用「從相簿選」'); return; }
+  let facing = 'environment', stream;
+  const ov = document.createElement('div');
+  ov.className = 'recorder';
+  ov.innerHTML = `<video playsinline muted autoplay></video>
+    <div class="rec-top"><button type="button" class="rec-close">${ico('close')}</button><span>${CLIP_SECONDS} 秒</span><button type="button" class="rec-flip">翻轉</button></div>
+    <div class="rec-bottom"><button type="button" class="rec-btn"><i></i></button><p>按一下開始錄 ${CLIP_SECONDS} 秒</p></div>`;
+  document.body.append(ov);
+  const video = ov.querySelector('video');
+  const stop = () => stream && stream.getTracks().forEach(t => t.stop());
+  const open = async () => {
+    stop();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 720 }, height: { ideal: 1280 } }, audio: true })
+        .catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false }));
+      video.srcObject = stream;
+    } catch (err) { console.error(err); toast('無法開啟相機：' + (err.message || err.name)); ov.remove(); }
   };
+  const quit = () => { stop(); ov.remove(); };
+  ov.querySelector('.rec-close').onclick = quit;
+  ov.querySelector('.rec-flip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; open(); };
+  ov.querySelector('.rec-btn').onclick = async e => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true; ov.classList.add('recording');
+    ov.querySelector('p').textContent = '錄影中…';
+    const time = nowTime();
+    const poster = frameToJpeg(video, video.videoWidth || 720, video.videoHeight || 1280);
+    try {
+      const blob = await recordStream(stream, CLIP_SECONDS * 1000);
+      const src = await blobToDataUrl(blob);
+      quit();
+      captionDialog({ type: 'video', src, poster, time });
+    } catch (err) { console.error(err); toast('錄影失敗：' + (err.message || err)); quit(); }
+  };
+  await open();
+}
+
+/* ----- 片段詳細 ----- */
+function clipDialog(c) {
+  if (!c) return;
+  openDialog({
+    title: `${clipTime(c)}・${c.by}`,
+    body: `
+      <div class="cap-preview big">${c.type === 'video' ? `<video src="${c.src}" autoplay loop playsinline controls></video>` : `<img src="${c.src}" alt="" />`}</div>
+      <label>說明<input name="caption" maxlength="40" value="${esc(c.caption || '')}" /></label>
+      <label>時間<input type="time" name="time" value="${esc(clipTime(c))}" /></label>`,
+    onDelete: () => safely(store.removePhoto(state.id, c.id)),
+    onOk: fd => safely(store.patchPhoto(state.id, c.id, { caption: (fd.get('caption') || '').trim(), time: fd.get('time') || clipTime(c) })),
+  });
+}
+
+/* ----- 回顧播放：同一時段的片段放在同一個畫面 ----- */
+function openPlayer(day) {
+  const days = dateList(info().start, info().end);
+  const steps = clipSteps(clipsOf(day));
+  if (!steps.length) return;
+  let i = 0, timer;
+  const ov = document.createElement('div');
+  ov.className = 'player';
+  document.body.append(ov);
+  document.body.style.overflow = 'hidden';
+  const close = () => { clearTimeout(timer); ov.remove(); document.body.style.overflow = ''; };
+  const show = () => {
+    clearTimeout(timer);
+    const st = steps[i];
+    ov.innerHTML = `
+      <div class="bars">${steps.map((_, k) => `<i class="${k < i ? 'on' : k === i ? 'run' : ''}"><b></b></i>`).join('')}</div>
+      <header><div><b>Day ${days.indexOf(day) + 1}・${fmtDay(day)}</b><small>${esc(info().name)}・${new Set(clipsOf(day).map(c => c.by)).size} 位旅伴</small></div>
+        <button type="button" class="pl-close">${ico('close')}</button></header>
+      <div class="split n${st.clips.length}">${st.clips.map(c => `
+        <div class="cell">${c.type === 'video' ? `<video src="${c.src}" autoplay muted loop playsinline></video>` : `<img src="${c.src}" alt="" />`}
+          <span class="t">${esc(clipTime(c))}</span><span class="nm" style="background:${memberColor(c.by)}">${esc(c.by)}</span>
+          ${c.caption ? `<span class="cap">${esc(c.caption)}</span>` : ''}</div>`).join('')}</div>
+      <div class="clock">${st.hour}:00<small>${HOUR_NAME(+st.hour)}・${st.clips.length} 個片段</small></div>
+      <div class="tap prev"></div><div class="tap next"></div>
+      <footer><button type="button" class="pl-share">${ico('share')} 分享</button><button type="button" class="p pl-save">${ico('camera')} 存成影片</button></footer>`;
+    ov.style.setProperty('--dur', `${CLIP_SECONDS}s`);
+    ov.querySelector('.pl-close').onclick = close;
+    ov.querySelector('.prev').onclick = () => { i = Math.max(0, i - 1); show(); };
+    ov.querySelector('.next').onclick = next;
+    ov.querySelector('.pl-share').onclick = shareDayLink;
+    ov.querySelector('.pl-save').onclick = () => { clearTimeout(timer); exportDayVideo(day, steps).finally(() => show()); };
+    timer = setTimeout(next, CLIP_SECONDS * 1000);
+  };
+  const next = () => { if (i < steps.length - 1) { i++; show(); } else close(); };
+  show();
+}
+
+async function shareDayLink() {
+  const url = location.origin + location.pathname + location.search + '#r=' + state.id;
+  if (navigator.share) { try { await navigator.share({ title: info().name + ' 回顧', url }); return; } catch { /* 改用複製 */ } }
+  try { await navigator.clipboard.writeText(url); toast('已複製回顧連結'); } catch { prompt('回顧連結：', url); }
+}
+
+// 把整天的分格回顧畫進畫布，再錄成一支直式影片
+async function exportDayVideo(day, steps) {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast('這個瀏覽器不能存成影片'); return; }
+  const days = dateList(info().start, info().end);
+  const W = 720, H = 1280;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const load = c => new Promise(res => {
+    if (c.type === 'video') {
+      const v = document.createElement('video');
+      Object.assign(v, { src: c.src, muted: true, loop: true, playsInline: true });
+      v.setAttribute('playsinline', '');
+      v.onloadeddata = () => res(v); v.onerror = () => res(null);
+    } else { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = c.src; }
+  });
+  showBusy('製作影片中…');
+  busyCancelled = false;
+  const media = await Promise.all(steps.map(st => Promise.all(st.clips.map(load))));
+  const font = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
+  const cover = (el, x, y, w, h) => {
+    const sw = el.videoWidth || el.naturalWidth, sh = el.videoHeight || el.naturalHeight;
+    if (!sw || !sh) return;
+    const s = Math.max(w / sw, h / sh), dw = sw * s, dh = sh * s;
+    g.save(); g.beginPath(); g.roundRect(x, y, w, h, 18); g.clip();
+    g.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); g.restore();
+  };
+  const pill = (text, x, y, bg, fg = '#fff') => {
+    g.font = `700 24px ${font}`;
+    const w = g.measureText(text).width + 24;
+    g.fillStyle = bg; g.beginPath(); g.roundRect(x, y, w, 38, 19); g.fill();
+    g.fillStyle = fg; g.fillText(text, x + 12, y + 28);
+    return w;
+  };
+  let k = 0, t0 = 0;
+  const draw = now => {
+    if (!t0) t0 = now;
+    const el = (now - t0) / 1000;
+    k = Math.min(steps.length - 1, Math.floor(el / CLIP_SECONDS));
+    const st = steps[k], ms = media[k];
+    g.fillStyle = '#1c201c'; g.fillRect(0, 0, W, H);
+    steps.forEach((_, j) => { g.fillStyle = j < k ? '#fff' : 'rgba(255,255,255,.3)'; g.fillRect(24 + j * ((W - 48) / steps.length), 24, (W - 48) / steps.length - 6, 5); });
+    { g.fillStyle = '#fff'; g.fillRect(24 + k * ((W - 48) / steps.length), 24, ((W - 48) / steps.length - 6) * ((el % CLIP_SECONDS) / CLIP_SECONDS), 5); }
+    g.fillStyle = '#fff'; g.font = `800 34px ${font}`; g.fillText(`Day ${days.indexOf(day) + 1}・${fmtDay(day)}`, 28, 86);
+    g.font = `400 22px ${font}`; g.globalAlpha = .75; g.fillText(info().name, 28, 120); g.globalAlpha = 1;
+    const top = 150, bottom = H - 190, gap = 8, n = st.clips.length;
+    const cols = n === 1 ? 1 : 2, rows = n <= 2 ? (n === 1 ? 1 : 2) : 2;
+    const cw = cols === 1 ? W - 16 : (W - 16 - gap) / 2, ch = (bottom - top - (rows - 1) * gap) / rows;
+    st.clips.forEach((c, j) => {
+      const col = n === 2 ? 0 : j % cols, row = n === 2 ? j : Math.floor(j / cols);
+      const x = 8 + col * (cw + gap), y = top + row * (ch + gap);
+      const w = n === 2 ? W - 16 : (n === 3 && j === 2 ? W - 16 : cw);
+      if (ms[j]) cover(ms[j], x, y, w, ch);
+      pill(clipTime(c), x + 12, y + 12, 'rgba(255,255,255,.9)', '#2F3A2F');
+      g.font = `700 24px ${font}`; const nw = g.measureText(c.by).width + 24;
+      pill(c.by, x + w - nw - 12, y + 12, memberColor(c.by));
+      if (c.caption) {
+        const grd = g.createLinearGradient(0, y + ch - 110, 0, y + ch); grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,.55)');
+        g.fillStyle = grd; g.fillRect(x, y + ch - 110, w, 110);
+        g.fillStyle = '#fff'; g.font = `600 26px ${font}`; g.fillText(c.caption, x + 16, y + ch - 20, w - 32);
+      }
+    });
+    g.fillStyle = '#fff'; g.textAlign = 'center';
+    g.font = `800 76px ${font}`; g.fillText(`${st.hour}:00`, W / 2, H - 92);
+    g.font = `400 24px ${font}`; g.globalAlpha = .75; g.fillText(`${HOUR_NAME(+st.hour)}・${n} 個片段`, W / 2, H - 52); g.globalAlpha = 1;
+    g.textAlign = 'left';
+    if (raf !== null) raf = requestAnimationFrame(draw);
+  };
+  let raf = 0;
+  media.flat().forEach(m => m instanceof HTMLVideoElement && m.play().catch(() => {}));
+  raf = requestAnimationFrame(draw);
+  try {
+    const blob = await recordStream(cv.captureStream(30), steps.length * CLIP_SECONDS * 1000 + 300, 2_500_000);
+    raf = null;
+    media.flat().forEach(m => m instanceof HTMLVideoElement && m.pause());
+    hideBusy();
+    if (busyCancelled) return;
+    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+    const file = new File([blob], `day${days.indexOf(day) + 1}-recap.${ext}`, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: `${info().name} Day ${days.indexOf(day) + 1}` }); return; } catch { /* 改用下載 */ }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('影片已下載');
+  } catch (err) { raf = null; hideBusy(); console.error(err); toast('存成影片失敗：' + (err.message || err)); }
 }
 
 // 照片縮小後直接存進資料庫（每張要小於 1MB），免費方案就能用
@@ -1410,7 +1778,7 @@ function renderRecap() {
   const plans = itemsOf('plan');
   const photos = state.data.photos.slice().sort((a, b) => a.created - b.created);
   const total = itemsOf('expense').reduce((s, e) => s + inBase(e), 0);
-  const cover = photos[0]?.src;
+  const cover = photos.map(p => p.type === 'video' ? p.poster : p.src).find(Boolean);
   $('#view').innerHTML = `
     <article class="recap">
       <header class="recap-hero" ${cover ? `style="background-image:linear-gradient(transparent 30%, rgba(0,0,0,.65)), url('${cover}')"` : ''}>
@@ -1420,7 +1788,7 @@ function renderRecap() {
       <div class="recap-stats">
         <div><strong>${days.length}</strong><small>天</small></div>
         <div><strong>${plans.length}</strong><small>個行程</small></div>
-        <div><strong>${photos.length}</strong><small>張照片</small></div>
+        <div><strong>${photos.length}</strong><small>個片段</small></div>
         <div><strong>${money(total, '')}</strong><small>${esc(baseCur())} 總花費</small></div>
       </div>
       ${state.readonly ? '' : `<div class="row no-print">
@@ -1438,7 +1806,7 @@ function renderRecap() {
           <h3><span>Day ${i + 1}</span> ${fmtDay(d)}</h3>
           ${dp.length ? `<p class="recap-route">${dp.map(p => esc(p.title)).join(' → ')}</p>` : ''}
           ${entries.map(([who, e]) => `<blockquote><p>${esc(e.text)}</p><cite>— ${esc(who)}</cite></blockquote>`).join('')}
-          ${ph.length ? `<div class="recap-photos">${ph.map(p => `<figure><img src="${p.src}" alt="" loading="lazy" />${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
+          ${ph.length ? `<div class="recap-photos">${ph.map(p => `<figure>${p.type === 'video' ? `<video src="${p.src}" ${p.poster ? `poster="${p.poster}"` : ''} muted loop playsinline controls preload="none"></video>` : `<img src="${p.src}" alt="" loading="lazy" />`}${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
         </section>`;
       }).join('')}
       ${state.readonly ? `<p class="hint center">用「旅行手帳」記錄的旅程</p>` : ''}
