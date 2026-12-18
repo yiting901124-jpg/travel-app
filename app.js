@@ -1589,7 +1589,8 @@ function directionsUrl(a, b, mode = 'transit') {
   u.searchParams.set('travelmode', mode);
   return u.toString();
 }
-const STAY_OPTIONS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360];
+const STAY_HOURS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const STAY_MINS = Array.from({ length: 12 }, (_, i) => i * 5);
 
 function scheduleDialog(items) {
   const list = items.slice();
@@ -1607,13 +1608,16 @@ function scheduleDialog(items) {
       </div>
       <div class="stay-list">${list.map((it, i) => `
         <label class="stay-row"><span><b>${i + 1}.</b> ${esc(it.title)}${it.place ? '' : '<small>（沒填地點，不估交通）</small>'}</span>
-          <select name="stay-${it.id}">${STAY_OPTIONS.map(m => `<option value="${m}" ${(it.stay || 60) === m ? 'selected' : ''}>${fmtMin(m)}</option>`).join('')}</select>
+          <span class="stay-hm">${(() => { const v = it.stay ?? 60, h = Math.min(10, Math.floor(v / 60)), m = v % 60;
+            const mm = STAY_MINS.includes(m) ? STAY_MINS : [...STAY_MINS, m].sort((a, b) => a - b);
+            return `<select name="stayh-${it.id}" aria-label="小時">${STAY_HOURS.map(x => `<option value="${x}" ${x === h ? 'selected' : ''}>${x}</option>`).join('')}</select><i>小時</i>
+            <select name="staym-${it.id}" aria-label="分鐘">${mm.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${x}</option>`).join('')}</select><i>分</i>`; })()}</span>
         </label>`).join('')}
       </div>
       <label class="check"><input type="checkbox" name="keepFixed" checked />保留已經寫好的時間（例如班機、訂位）</label>`,
     onOk: async fd => {
       const mode = fd.get('mode');
-      const stays = Object.fromEntries(list.map(it => [it.id, Number(fd.get('stay-' + it.id)) || 60]));
+      const stays = Object.fromEntries(list.map(it => [it.id, (Number(fd.get('stayh-' + it.id)) || 0) * 60 + (Number(fd.get('staym-' + it.id)) || 0)]));
       const keepFixed = !!fd.get('keepFixed');
       const placed = list.filter(i => i.place);
       busyCancelled = false;

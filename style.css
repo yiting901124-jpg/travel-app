@@ -289,6 +289,9 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 .stay-row { display: flex !important; align-items: center; justify-content: space-between; gap: 10px; color: var(--ink) !important; font-size: .95rem !important; border-bottom: 1px solid var(--line); padding: 4px 0 8px; }
 .stay-row small { display: block; color: var(--muted); font-size: .75rem; }
 .stay-row select { width: auto; flex: 0 0 auto; }
+.stay-hm { flex: none; display: flex; align-items: center; gap: 4px; }
+.stay-hm select { padding-left: 10px; padding-right: 22px; min-width: 0; }
+.stay-hm i { font-style: normal; font-size: .8rem; color: var(--muted); }
 .sched { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .sched small { color: var(--muted); font-size: .75rem; margin-left: 6px; }
 .sched li.leg a { margin-left: 16px; }
