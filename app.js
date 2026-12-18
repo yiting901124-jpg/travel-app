@@ -154,6 +154,28 @@ function openDialog({ title, body, onOk, onDelete, okText = '儲存', cancel = t
   if (first) first.focus();
 }
 
+/* ---------- 介面配色（每台裝置自己選） ---------- */
+const THEMES = [
+  { key: 'forest', name: '森林綠', color: '#5E8C61', sun: '#E9A94B', bg: '#F7F3E8' },
+  { key: 'coral', name: '珊瑚奶茶', color: '#CB8771', sun: '#D6AE5E', bg: '#F6F1EE' },
+];
+const currentTheme = () => { try { return localStorage.getItem('theme') || 'forest'; } catch { return 'forest'; } };
+function setTheme(key) {
+  const t = THEMES.find(x => x.key === key) || THEMES[0];
+  try { localStorage.setItem('theme', t.key); } catch {}
+  if (t.key === 'forest') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t.key;
+  const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = t.color;
+}
+const themePicker = () => `<div class="theme-pick">${THEMES.map(t => `
+  <button type="button" data-theme-key="${t.key}" class="${t.key === currentTheme() ? 'on' : ''}">
+    <span class="sw" style="background:${t.color}"><i style="background:${t.sun}"></i></span>${t.name}</button>`).join('')}</div>`;
+function bindThemePicker(root) {
+  root.querySelectorAll('[data-theme-key]').forEach(b => b.onclick = () => {
+    setTheme(b.dataset.themeKey);
+    root.querySelectorAll('[data-theme-key]').forEach(x => x.classList.toggle('on', x === b));
+  });
+}
+
 /* ---------- 首頁 ---------- */
 function showHome() {
   if (state.unwatch) state.unwatch();
@@ -184,10 +206,12 @@ function showHome() {
           </button><button class="icon-btn trip-del" data-del="${esc(t.id)}" aria-label="刪除旅程">${ico('trash')}</button></li>`).join('')}
       </ul>
       <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
+      <div class="card theme-card" style="margin-top:22px"><h3>介面配色</h3>${themePicker()}</div>
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
   $('#view').querySelectorAll('.trip-del').forEach(b => b.onclick = () => askDeleteTrip(trips.find(t => t.id === b.dataset.del)));
   $('#newTrip').onclick = newTrip;
+  bindThemePicker($('#view'));
   const si = $('#signInBtn'); if (si) si.onclick = signIn;
   const so = $('#signOutBtn'); if (so) so.onclick = signOutGoogle;
 }
@@ -353,7 +377,8 @@ function editTrip() {
     title: '旅程設定',
     body: tripFields(t) + `
       <label>旅伴（每行一位）<textarea name="members" rows="4">${esc(t.members.join('\n'))}</textarea></label>
-      <p class="hint">你目前是「${esc(me())}」。<button type="button" id="switchMe" class="link">換人</button></p>`,
+      <p class="hint">你目前是「${esc(me())}」。<button type="button" id="switchMe" class="link">換人</button></p>
+      <label>介面配色（只影響這台裝置）</label>${themePicker()}`,
     onDelete: async () => {
       if (!confirm('再確認一次：整趟旅程的所有資料都會刪掉、所有旅伴都看不到，無法復原。真的要刪除嗎？')) return;
       await safely(store.deleteTrip(state.id));
@@ -368,6 +393,7 @@ function editTrip() {
     },
   });
   $('#switchMe').onclick = () => { $('#dialog').close('cancel'); local.setMe(state.id, ''); askWhoAmI(); };
+  bindThemePicker($('#dialogBody'));
 }
 
 async function share() {
