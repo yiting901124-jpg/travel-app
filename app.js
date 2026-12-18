@@ -1283,7 +1283,7 @@ function reelDialog() {
     title: '奇幻旅程',
     okText: '開始製作',
     body: `
-      <p class="hint" style="margin:0">把全團的照片和影片依時間串成一支 9:16 直式短影片，沒有配樂，做好可以直接分享到 IG。</p>
+      <p class="hint" style="margin:0">把全團的照片和影片依天、依小時分格快切，做成一支 9:16 直式短影片，做好可以直接分享到 IG。</p>
       <label>影片長度<select name="len">
         <option value="15">約 15 秒</option>
         <option value="30" selected>約 30 秒</option>
@@ -1301,18 +1301,33 @@ async function exportTripReel({ seconds = 30, captions = true } = {}) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast('這個瀏覽器不能存成影片'); return; }
   const t = info();
   const days = dateList(t.start, t.end);
-  const sorted = state.data.photos.filter(p => !p.private && (p.src || p.poster))
+  const shared = state.data.photos.filter(p => !p.private && (p.src || p.poster))
     .sort((a, b) => (a.day || '').localeCompare(b.day || '') || clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
-  const INTRO = 2, OUTRO = 1.6;
-  const body = Math.max(4, seconds - INTRO - OUTRO);
-  // 每段 1.2～3 秒；片段太多就平均挑
-  const maxN = Math.max(1, Math.floor(body / 1.2));
-  const picked = sorted.length <= maxN ? sorted : Array.from({ length: maxN }, (_, i) => sorted[Math.round(i * (sorted.length - 1) / (maxN - 1 || 1))]);
-  const per = Math.min(3, Math.max(1.2, body / picked.length));
-  const W = 720, H = 1280;
+  // 依「天 → 小時」分格，同一小時最多 4 格拼在一起，像即時紀錄的快切
+  let steps = [];
+  for (const d of [...new Set(shared.map(c => c.day))]) clipSteps(shared.filter(c => c.day === d)).forEach(st => steps.push({ ...st, day: d }));
+  const INTRO = 1.4, OUTRO = 1.6, DAYCARD = 0.7;
+  const fit = () => {
+    const dayCards = new Set(steps.map(s => s.day)).size * DAYCARD;
+    return Math.max(3, seconds - INTRO - OUTRO - dayCards);
+  };
+  const maxSteps = Math.max(1, Math.floor(fit() / 0.9));
+  if (steps.length > maxSteps) steps = Array.from({ length: maxSteps }, (_, i) => steps[Math.round(i * (steps.length - 1) / (maxSteps - 1 || 1))]);
+  const per = Math.min(2.2, Math.max(0.9, fit() / steps.length));
+  // 時間軸：片頭 → (每天開頭一張日卡) → 各格 → 片尾
+  const timeline = [{ kind: 'intro', dur: INTRO }];
+  steps.forEach((st, i) => {
+    if (i === 0 || steps[i - 1].day !== st.day) timeline.push({ kind: 'day', day: st.day, dur: DAYCARD });
+    timeline.push({ kind: 'step', st, idx: i, dur: per });
+  });
+  timeline.push({ kind: 'outro', dur: OUTRO });
+  let acc = 0; timeline.forEach(s => { s.at = acc; acc += s.dur; });
+  const total = acc;
+
+  const W = 720, H = 1280, GAP = 6;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const g = cv.getContext('2d');
-  const font = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
+  const font = '"SF Pro Display","PingFang TC","Noto Sans TC","Helvetica Neue",sans-serif';
   const load = c => new Promise(res => {
     if (c.type === 'video' && c.src) {
       const v = document.createElement('video');
@@ -1321,86 +1336,115 @@ async function exportTripReel({ seconds = 30, captions = true } = {}) {
       v.onloadeddata = () => res(v); v.onerror = () => res(null);
     } else { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = c.type === 'video' ? c.poster : c.src; }
   });
-  showBusy('製作 Reels 影片中…');
+  showBusy('製作奇幻旅程影片中…');
   busyCancelled = false;
-  const media = await Promise.all(picked.map(load));
-  const coverImg = await new Promise(res => {
-    const first = picked[0]; const src = t.cover || (first.type === 'video' ? first.poster : first.src);
-    if (!src) return res(null);
-    const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src;
-  });
-  const fill = (el, zoom = 1, alpha = 1) => {
+  const media = await Promise.all(steps.map(st => Promise.all(st.clips.map(load))));
+  const DOW = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  const dayLabel = d => { const x = new Date(d + 'T00:00:00'); return `${x.getMonth() + 1}.${x.getDate()} ${DOW[x.getDay()]}`; };
+  const txt = (s, x, y, size, weight, align = 'left', alpha = 1, spacing = 0) => {
+    g.font = `${weight} ${size}px ${font}`; g.textAlign = align; g.globalAlpha = alpha; g.fillStyle = '#fff';
+    if ('letterSpacing' in g) g.letterSpacing = `${spacing}px`;
+    g.fillText(s, x, y);
+    if ('letterSpacing' in g) g.letterSpacing = '0px';
+    g.globalAlpha = 1; g.textAlign = 'left';
+  };
+  const cover = (el, x, y, w, h, zoom = 1) => {
+    if (!el) { g.fillStyle = '#222'; g.fillRect(x, y, w, h); return; }
     const sw = el.videoWidth || el.naturalWidth, sh = el.videoHeight || el.naturalHeight;
     if (!sw || !sh) return;
-    const sc = Math.max(W / sw, H / sh) * zoom, dw = sw * sc, dh = sh * sc;
-    g.globalAlpha = alpha; g.drawImage(el, (W - dw) / 2, (H - dh) / 2, dw, dh); g.globalAlpha = 1;
+    const s = Math.max(w / sw, h / sh) * zoom, dw = sw * s, dh = sh * s;
+    g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+    g.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); g.restore();
   };
-  const shade = (y0, y1, a0, a1) => {
-    const grd = g.createLinearGradient(0, y0, 0, y1);
-    grd.addColorStop(0, `rgba(0,0,0,${a0})`); grd.addColorStop(1, `rgba(0,0,0,${a1})`);
-    g.fillStyle = grd; g.fillRect(0, y0, W, y1 - y0);
+  // 分格版型：1 整版、2 上下、3 上一下二、4 田字
+  const cells = n => {
+    const h2 = (H - GAP) / 2, w2 = (W - GAP) / 2;
+    if (n === 1) return [[0, 0, W, H]];
+    if (n === 2) return [[0, 0, W, h2], [0, h2 + GAP, W, h2]];
+    if (n === 3) return [[0, 0, W, h2], [0, h2 + GAP, w2, h2], [w2 + GAP, h2 + GAP, w2, h2]];
+    return [[0, 0, w2, h2], [w2 + GAP, 0, w2, h2], [0, h2 + GAP, w2, h2], [w2 + GAP, h2 + GAP, w2, h2]];
   };
-  const text = (str, x, y, size, weight = 700, align = 'left', alpha = 1, maxW = W - 80) => {
-    g.font = `${weight} ${size}px ${font}`; g.textAlign = align; g.globalAlpha = alpha;
-    g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 12; g.fillStyle = '#fff'; g.fillText(str, x, y, maxW);
-    g.shadowBlur = 0; g.globalAlpha = 1; g.textAlign = 'left';
+  const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+  const bars = el => {
+    const n = steps.length, bw = (W - 48 - (n - 1) * 4) / n;
+    const doneSteps = timeline.filter(s => s.kind === 'step' && s.at + s.dur <= el).length;
+    const cur = timeline.find(s => s.kind === 'step' && el >= s.at && el < s.at + s.dur);
+    for (let i = 0; i < n; i++) {
+      const x = 24 + i * (bw + 4);
+      g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(x, 22, bw, 3);
+      const f = i < doneSteps ? 1 : cur && cur.idx === i ? (el - cur.at) / cur.dur : 0;
+      if (f > 0) { g.fillStyle = '#fff'; g.fillRect(x, 22, bw * f, 3); }
+    }
   };
-  const total = INTRO + picked.length * per + OUTRO;
-  let cur = -1, t0 = 0, raf = 0;
+  let playing = -1, t0 = 0, raf = 0;
   const draw = now => {
     if (!t0) t0 = now;
     const el = (now - t0) / 1000;
-    g.fillStyle = '#111'; g.fillRect(0, 0, W, H);
-    if (el < INTRO) {
-      const p = el / INTRO;
-      if (coverImg) fill(coverImg, 1.15 - p * 0.1);
-      shade(0, H, .25, .65);
-      const fade = Math.min(1, el / 0.5);
-      text(`${t.start.replace(/-/g, '.')} – ${t.end.replace(/-/g, '.').slice(5)}`, W / 2, H / 2 - 70, 30, 500, 'center', fade * .9);
-      text(t.name, W / 2, H / 2 + 10, 78, 900, 'center', fade);
-      text(`${days.length} 天・${picked.length} 個片段`, W / 2, H / 2 + 80, 28, 500, 'center', fade * .85);
-    } else if (el < INTRO + picked.length * per) {
-      const i = Math.min(picked.length - 1, Math.floor((el - INTRO) / per));
-      const local = (el - INTRO - i * per) / per;
-      const c = picked[i], m = media[i];
-      if (i !== cur) {
-        if (media[cur] instanceof HTMLVideoElement) media[cur].pause();
-        if (m instanceof HTMLVideoElement) { m.currentTime = 0; m.play().catch(() => {}); }
-        cur = i;
+    const seg = timeline.find(s => el >= s.at && el < s.at + s.dur) || timeline[timeline.length - 1];
+    const lt = el - seg.at;
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    if (seg.kind === 'intro') {
+      const a = ease(lt / 0.4);
+      txt('TRAVEL LOG', 56, H / 2 - 92, 24, 600, 'left', a * .6, 6);
+      txt(t.name, 56, H / 2 - 20 + (1 - a) * 20, 76, 800, 'left', a);
+      txt(`${t.start.replace(/-/g, '.')} — ${t.end.slice(5).replace('-', '.')}`, 56, H / 2 + 40, 28, 500, 'left', a * .75, 2);
+      g.fillStyle = '#E5484D'; g.globalAlpha = (Math.floor(el * 2) % 2) ? .35 : 1;
+      g.beginPath(); g.arc(W - 70, 80, 10, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+      txt('REC', W - 52, 89, 24, 700, 'left', .9, 2);
+    } else if (seg.kind === 'day') {
+      const a = ease(lt / 0.25);
+      const no = days.indexOf(seg.day) + 1;
+      txt(`DAY ${no || ''}`, W / 2, H / 2 + 10, 120, 800, 'center', a, 4);
+      txt(dayLabel(seg.day), W / 2, H / 2 + 66, 30, 500, 'center', a * .7, 6);
+    } else if (seg.kind === 'step') {
+      const { st, idx } = seg, ms = media[idx];
+      if (playing !== idx) {
+        (media[playing] || []).forEach(m => m instanceof HTMLVideoElement && m.pause());
+        ms.forEach(m => { if (m instanceof HTMLVideoElement) { m.currentTime = 0; m.play().catch(() => {}); } });
+        playing = idx;
       }
-      // 前一段淡出接這一段
-      if (i > 0 && local < 0.12 && media[i - 1]) fill(media[i - 1], media[i - 1] instanceof HTMLVideoElement ? 1 : 1.08);
-      if (m) fill(m, m instanceof HTMLVideoElement ? 1 : 1 + local * 0.08, i > 0 ? Math.min(1, local / 0.12) : 1);
-      shade(0, 260, .45, 0); shade(H - 320, H, 0, .55);
-      const dayNo = days.indexOf(c.day) + 1;
-      const newDay = i === 0 || picked[i - 1].day !== c.day;
-      text(`Day ${dayNo || ''}`, 40, 110, newDay && local < 0.6 ? 64 : 44, 900, 'left', 1);
-      text(`${c.day ? fmtDay(c.day) : ''}  ${clipTime(c)}`, 40, newDay && local < 0.6 ? 160 : 150, 28, 500, 'left', .9);
-      if (captions && c.caption) text(c.caption, 40, H - 120, 40, 800, 'left', Math.min(1, local / 0.2));
-      text(c.by || '', 40, H - 70, 26, 500, 'left', .8);
-      // 進度條
-      g.fillStyle = 'rgba(255,255,255,.3)'; g.fillRect(40, 40, W - 80, 5);
-      g.fillStyle = '#fff'; g.fillRect(40, 40, (W - 80) * ((el - INTRO) / (picked.length * per)), 5);
+      const cs = cells(st.clips.length);
+      st.clips.forEach((c, j) => {
+        const [x, y, w, h] = cs[j];
+        // 每格依序快速彈入，照片慢慢推近
+        const pop = ease((lt - j * 0.07) / 0.22);
+        if (pop <= 0) return;
+        const m = ms[j];
+        const zoom = (m instanceof HTMLVideoElement ? 1 : 1 + 0.05 * (lt / seg.dur)) * (1.06 - 0.06 * pop);
+        g.globalAlpha = pop; cover(m, x, y, w, h, zoom); g.globalAlpha = 1;
+        // 小標：拍的人
+        txt(c.by || '', x + 18, y + h - 20, 22, 600, 'left', .9 * pop);
+        if (captions && c.caption && st.clips.length <= 2) txt(c.caption, x + 18, y + h - 52, 30, 700, 'left', pop);
+      });
+      // 上方漸層＋進度條＋日期，左下角大時間
+      const grd = g.createLinearGradient(0, 0, 0, 170); grd.addColorStop(0, 'rgba(0,0,0,.5)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grd; g.fillRect(0, 0, W, 170);
+      bars(el);
+      txt(`DAY ${days.indexOf(st.day) + 1}  ·  ${dayLabel(st.day)}`, 24, 64, 22, 600, 'left', .9, 3);
+      const clock = clipTime(st.clips[0]) || `${st.hour}:00`;
+      g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 16;
+      txt(clock, W - 28, H - (st.clips.length >= 2 ? H / 2 + 24 : 60), 96, 800, 'right', 1, -2);
+      g.shadowBlur = 0;
     } else {
-      if (media[cur] instanceof HTMLVideoElement) media[cur].pause();
-      const p = Math.min(1, (el - INTRO - picked.length * per) / 0.5);
-      if (coverImg) fill(coverImg, 1.05, .35);
-      text(t.name, W / 2, H / 2, 60, 900, 'center', p);
-      text('旅行手帳', W / 2, H / 2 + 60, 26, 500, 'center', p * .8);
+      (media[playing] || []).forEach(m => m instanceof HTMLVideoElement && m.pause());
+      const a = ease(lt / 0.4);
+      txt(t.name, W / 2, H / 2 - 10, 60, 800, 'center', a);
+      txt(`${days.length} DAYS · ${shared.length} MOMENTS`, W / 2, H / 2 + 44, 24, 600, 'center', a * .65, 5);
+      txt('旅行手帳', W / 2, H - 90, 22, 500, 'center', a * .5, 4);
     }
     if (raf !== null) raf = requestAnimationFrame(draw);
   };
   raf = requestAnimationFrame(draw);
   try {
-    const blob = await recordStream(cv.captureStream(30), total * 1000 + 300, 3_000_000);
+    const blob = await recordStream(cv.captureStream(30), total * 1000 + 300, 3_500_000);
     raf = null;
-    media.forEach(m => m instanceof HTMLVideoElement && m.pause());
+    media.flat().forEach(m => m instanceof HTMLVideoElement && m.pause());
     hideBusy();
     if (busyCancelled) return;
     const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
     const file = new File([blob], `reels-${t.start || "trip"}.${ext}`, { type: blob.type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: `${t.name} Reels` }); toast(MUSIC_TIP, 6000); return; } catch { /* 改用下載 */ }
+      try { await navigator.share({ files: [file], title: `${t.name} 奇幻旅程` }); toast(MUSIC_TIP, 6000); return; } catch { /* 改用下載 */ }
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(file); a.download = file.name;
