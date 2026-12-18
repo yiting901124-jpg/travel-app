@@ -104,7 +104,7 @@ async function signOutGoogle() {
 }
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, prepList: 'todo', diaryView: 'today', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, prepList: 'todo', diaryView: 'today', diaryScope: 'shared', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -834,7 +834,8 @@ const MEMBER_COLORS = ['#5E8C61', '#E9A94B', '#C1453B', '#4F7F9C', '#8A6BB0', '#
 const memberColor = name => MEMBER_COLORS[Math.max(0, info().members.indexOf(name)) % MEMBER_COLORS.length];
 const nowTime = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const clipTime = c => c.time || nowTime(new Date(c.created || Date.now()));
-const clipsOf = day => state.data.photos.filter(p => p.day === day).sort((a, b) => clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
+const inScope = p => state.diaryScope === 'mine' ? (p.private && p.by === me()) : !p.private;
+const clipsOf = day => state.data.photos.filter(p => p.day === day && inScope(p)).sort((a, b) => clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
 const clipCover = c => (c.type === 'video' ? c.poster : c.src) || '';
 const HOUR_NAME = h => (h < 5 ? '深夜' : h < 11 ? '早上' : h < 14 ? '中午' : h < 17 ? '下午' : h < 19 ? '傍晚' : '晚上');
 
@@ -859,6 +860,14 @@ function clipSteps(clips) {
   return steps;
 }
 
+const scopeTabs = () => `
+  <div class="scope-tabs">
+    <button data-scope="shared" class="${state.diaryScope === 'mine' ? '' : 'on'}">${ico('person')} 共編日記</button>
+    <button data-scope="mine" class="${state.diaryScope === 'mine' ? 'on' : ''}">${ico('book')} 我的日記</button>
+  </div>
+  <p class="hint scope-hint">${state.diaryScope === 'mine' ? '只有你看得到這裡的片段和日記，不會出現在旅程回顧裡。' : '全團一起記錄，大家拍的片段和日記都會出現在這裡。'}</p>`;
+const bindScopeTabs = () => document.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { state.diaryScope = b.dataset.scope; render(); });
+
 function renderDiary() {
   if (state.diaryView === 'cal') return renderClipCalendar();
   const days = dateList(info().start, info().end);
@@ -866,11 +875,13 @@ function renderDiary() {
   const who = [...new Set(clips.map(c => c.by))];
   const hours = [...new Set(clips.map(c => clipTime(c).slice(0, 2)))];
   const entries = state.data.diary[state.day]?.entries || {};
-  const mine = entries[me()]?.text || '';
-  const others = Object.entries(entries).filter(([w, e]) => w !== me() && e.text);
+  const personal = state.diaryScope === 'mine';
+  const mine = (personal ? state.data.diary[state.day]?.private?.[me()]?.text : entries[me()]?.text) || '';
+  const others = personal ? [] : Object.entries(entries).filter(([w, e]) => w !== me() && e.text);
   $('#view').innerHTML = `
     ${dayStrip()}
     <section class="moments">
+      ${scopeTabs()}
       <div class="segmented">
         <button data-dv="today" class="active">今天的片段</button>
         <button data-dv="cal">${ico('calendar')} 回顧日曆</button>
@@ -890,14 +901,15 @@ function renderDiary() {
       <details class="diary-box" ${mine || others.length ? 'open' : ''}>
         <summary>${ico('edit')} 今天的日記</summary>
         ${others.map(([w, e]) => `<div class="card diary-other"><small>${esc(w)}</small><p>${esc(e.text)}</p></div>`).join('')}
-        <label class="diary-label">${esc(me())} 的日記
-          <textarea id="diaryText" class="diary-text" rows="5" placeholder="今天發生了什麼事？">${esc(mine)}</textarea></label>
-        <p class="hint" id="saved">自動儲存，旅伴會即時看到</p>
+        <label class="diary-label">${personal ? '我的私人日記' : `${esc(me())} 的日記`}
+          <textarea id="diaryText" class="diary-text" rows="5" placeholder="${personal ? '只寫給自己看的心情…' : '今天發生了什麼事？'}">${esc(mine)}</textarea></label>
+        <p class="hint" id="saved">${personal ? '自動儲存，只有你看得到' : '自動儲存，旅伴會即時看到'}</p>
       </details>
       <button class="recap-btn" id="openRecap">${ico('book')} 看整趟旅程回顧</button>
     </section>
     <button class="cap-btn" id="capture">${ico('camera')} 記錄此刻</button>`;
   bindDayStrip();
+  bindScopeTabs();
   document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
   if ($('#playDay')) $('#playDay').onclick = () => openPlayer(state.day);
   $('#capture').onclick = captureMenu;
@@ -907,7 +919,8 @@ function renderDiary() {
   const day = state.day;
   let timer;
   const saveText = async value => {
-    await safely(store.setDiary(state.id, day, { entries: { [me()]: { text: value, at: Date.now() } } }));
+    const entry = { [me()]: { text: value, at: Date.now() } };
+    await safely(store.setDiary(state.id, day, personal ? { private: entry } : { entries: entry }));
     const s = $('#saved'); if (s) s.textContent = '已儲存';
   };
   $('#diaryText').oninput = e => {
@@ -925,6 +938,7 @@ function renderClipCalendar() {
   const withClips = days.filter(d => clipsOf(d).length);
   $('#view').innerHTML = `
     <section class="moments">
+      ${scopeTabs()}
       <div class="segmented">
         <button data-dv="today">今天的片段</button>
         <button data-dv="cal" class="active">${ico('calendar')} 回顧日曆</button>
@@ -957,6 +971,7 @@ function renderClipCalendar() {
         }).join('') : '<p class="empty">還沒有片段。到「今天的片段」按「記錄此刻」開始記錄。</p>'}
       </div>
     </section>`;
+  bindScopeTabs();
   document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
   document.querySelectorAll('[data-play]').forEach(b => b.onclick = e => { e.stopPropagation(); openPlayer(b.dataset.play); });
   document.querySelectorAll('[data-go]').forEach(el => el.onclick = () => { state.day = el.dataset.go; state.diaryView = 'today'; render(); window.scrollTo(0, 0); });
@@ -1016,6 +1031,7 @@ function captionDialog(clip) {
 
 async function saveClip(c) {
   const doc = { day: state.day, type: c.type, src: c.src, caption: c.caption || '', time: c.time, by: me(), created: Date.now() };
+  if (state.diaryScope === 'mine') doc.private = true;
   if (c.poster) doc.poster = c.poster;
   if (doc.src.length + (doc.poster || '').length > 1_000_000) { toast('檔案太大，請換一個比較短或比較小的'); return; }
   try { await store.addPhoto(state.id, doc); } catch (err) { console.error(err); toast('上傳失敗：' + (err.code || err.message)); }
@@ -1951,7 +1967,7 @@ function renderRecap() {
   const t = info();
   const days = dateList(t.start, t.end);
   const plans = itemsOf('plan');
-  const photos = state.data.photos.slice().sort((a, b) => a.created - b.created);
+  const photos = state.data.photos.filter(p => !p.private).sort((a, b) => a.created - b.created);
   const total = itemsOf('expense').reduce((s, e) => s + inBase(e), 0);
   const cover = photos.map(p => p.type === 'video' ? p.poster : p.src).find(Boolean);
   $('#view').innerHTML = `
