@@ -544,6 +544,16 @@ html[data-theme=coral] {
 .trash-list img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
 .trash-list .tk { flex: none; font-size: .72rem; background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 4px 6px; }
 .trash-list button { flex: none; padding: 6px 14px; }
-.trash-entry { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; }
-.trash-entry .ico, #tripTrashBtn .ico { width: 18px; height: 18px; }
+.trash-entry { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 14px; padding: 12px 4px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--muted); font-size: .9rem; box-shadow: none; }
+.trash-entry span { flex: 1; text-align: left; }
+.trash-entry em { font-style: normal; font-size: .8rem; }
+.trash-entry .ico { width: 18px; height: 18px; opacity: .7; }
+.list-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 2px 6px; }
+.list-head h3 { margin: 0; font-size: .95rem; color: var(--muted); font-weight: 600; letter-spacing: .05em; }
+.trash-mini { position: relative; width: 36px; height: 36px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: transparent; border: 0; box-shadow: none; color: var(--muted); }
+.trash-mini .ico { width: 20px; height: 20px; }
+.trash-mini b { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: .65rem; line-height: 16px; text-align: center; }
+.trash-acts { flex: none; display: flex; gap: 6px; }
+.trash-list .trash-acts button.del { background: transparent; color: var(--muted); border: 1px solid var(--line); box-shadow: none; }
+.trash-list .trash-acts button.del.arm { background: #C0533F; border-color: #C0533F; color: #fff; }
 #tripTrashBtn { display: inline-flex; align-items: center; gap: 6px; }

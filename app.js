@@ -223,6 +223,8 @@ function showHome() {
           <button class="primary" id="signInBtn">用 Google 登入</button>`}
       </div>
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
+      ${trips.length || local.trash().length ? `<div class="list-head"><h3>我的旅程</h3>
+        <button id="tripTrashBtn" class="trash-mini" aria-label="垃圾桶">${ico('trash')}${local.trash().length ? `<b>${local.trash().length}</b>` : ''}</button></div>` : ''}
       <ul class="trip-list">
         ${trips.map(t => `
           <li class="trip-row"><button class="trip-swipe-del" data-del="${esc(t.id)}">${ico('trash')}<span>移到垃圾桶</span></button>
@@ -232,8 +234,7 @@ function showHome() {
           </button></li>`).join('')}
       </ul>
       ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
-      <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button>
-        ${local.trash().length ? `<button id="tripTrashBtn">${ico('trash')} 垃圾桶（${local.trash().length}）</button>` : ''}</div>
+      <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
       <div class="card theme-card" style="margin-top:22px"><h3>介面配色</h3>${themePicker()}</div>
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
@@ -406,20 +407,38 @@ function bindSwipe(root, onDelete) {
   });
 }
 
+/* 垃圾桶的「刪除」：按一下變成紅色「確定刪除？」，3 秒內再按一次才真的刪 */
+function bindTwoTap(btn, run) {
+  let timer = null;
+  btn.onclick = async () => {
+    if (!btn.classList.contains('arm')) {
+      btn.classList.add('arm'); btn.textContent = '確定刪除？';
+      timer = setTimeout(() => { btn.classList.remove('arm'); btn.textContent = '刪除'; }, 3000);
+      return;
+    }
+    clearTimeout(timer); btn.disabled = true;
+    await run();
+  };
+}
+
 /* 首頁垃圾桶：被移除的旅程（資料都還在，可以還原） */
 function showTripTrash() {
   const list = local.trash();
   openDialog({
     title: '垃圾桶',
     okText: '關閉',
-    body: list.length ? `<p class="hint" style="margin:0">移到這裡的旅程資料都還在，旅伴也照常看得到。按「還原」就會回到你的旅程列表。</p>
-      <ul class="trash-list">${list.map(t => `<li><div><strong>${esc(t.name)}</strong><small>${esc(t.start)} ～ ${esc(t.end)}・${new Date(t.removed).toLocaleDateString()} 移除</small></div>
-        <button type="button" data-restore="${esc(t.id)}">還原</button></li>`).join('')}</ul>` : '<p class="empty">垃圾桶是空的</p>',
+    body: list.length ? `<p class="hint" style="margin:0">按「還原」會回到你的旅程列表。按「刪除」只會從你的帳號拿掉，旅伴那邊的旅程不受影響。</p>
+      <ul class="trash-list">${list.map(t => `<li><div><strong>${esc(t.name)}</strong><small>${esc(t.start)} ～ ${esc(t.end)}・${new Date(t.removed).getMonth() + 1}/${new Date(t.removed).getDate()} 移除</small></div>
+        <span class="trash-acts"><button type="button" class="del" data-drop="${esc(t.id)}">刪除</button><button type="button" data-restore="${esc(t.id)}">還原</button></span></li>`).join('')}</ul>` : '<p class="empty">垃圾桶是空的</p>',
   });
   $('#dialogCancel').hidden = true;
   document.querySelectorAll('#dialogBody [data-restore]').forEach(b => b.onclick = () => {
     local.restore(b.dataset.restore); $('#dialog').close('cancel'); showHome(); toast('已還原');
   });
+  document.querySelectorAll('#dialogBody [data-drop]').forEach(b => bindTwoTap(b, () => {
+    local.dropTrash(b.dataset.drop); b.closest('li').remove(); showHome(); toast('已刪除');
+    if (!document.querySelector('#dialogBody .trash-list li')) $('#dialogBody').innerHTML = '<p class="empty">垃圾桶是空的</p>';
+  }));
 }
 
 /* 旅程內的垃圾桶：刪掉的行程、記帳、清單、訂位、片段 */
@@ -433,10 +452,10 @@ function showItemTrash() {
   openDialog({
     title: '這趟旅程的垃圾桶',
     okText: '關閉',
-    body: all.length ? `<p class="hint" style="margin:0">刪掉的東西都會先放在這裡，全部旅伴都看得到，按「還原」就會放回原處。</p>
+    body: all.length ? `<p class="hint" style="margin:0">刪掉的東西會先放在這裡，全部旅伴都看得到。按「還原」放回原處；按「刪除」會永久刪掉，所有人都救不回來。</p>
       <ul class="trash-list">${all.map(x => `<li>${x.thumb ? `<img src="${x.thumb}" alt="" />` : `<span class="tk">${x.kind}</span>`}
-        <div><strong>${esc(x.name)}</strong><small>${x.thumb ? x.kind + '・' : ''}${esc(x.sub)}${x.sub ? '・' : ''}${new Date(x.at).toLocaleDateString()} 刪除</small></div>
-        <button type="button" data-r="${x.src}:${x.id}">還原</button></li>`).join('')}</ul>` : '<p class="empty">垃圾桶是空的</p>',
+        <div><strong>${esc(x.name)}</strong><small>${x.thumb ? x.kind + '・' : ''}${esc(x.sub)}${x.sub ? '・' : ''}${new Date(x.at).getMonth() + 1}/${new Date(x.at).getDate()} 刪除</small></div>
+        <span class="trash-acts"><button type="button" class="del" data-p="${x.src}:${x.id}">刪除</button><button type="button" data-r="${x.src}:${x.id}">還原</button></span></li>`).join('')}</ul>` : '<p class="empty">垃圾桶是空的</p>',
   });
   $('#dialogCancel').hidden = true;
   document.querySelectorAll('#dialogBody [data-r]').forEach(b => b.onclick = async () => {
@@ -445,6 +464,12 @@ function showItemTrash() {
     await safely(src === 'item' ? store.restoreItem(state.id, id) : store.restorePhoto(state.id, id));
     b.closest('li').remove(); toast('已還原');
   });
+  document.querySelectorAll('#dialogBody [data-p]').forEach(b => bindTwoTap(b, async () => {
+    const [src, id] = b.dataset.p.split(':');
+    await safely(src === 'item' ? store.purgeItem(state.id, id) : store.purgePhoto(state.id, id));
+    b.closest('li').remove(); toast('已永久刪除');
+    if (!document.querySelector('#dialogBody .trash-list li')) $('#dialogBody').innerHTML = '<p class="empty">垃圾桶是空的</p>';
+  }));
 }
 
 /* ---------- 旅程設定與分享 ---------- */
@@ -456,7 +481,7 @@ function editTrip() {
       <label>旅伴（每行一位）<textarea name="members" rows="4">${esc(t.members.join('\n'))}</textarea></label>
       <p class="hint">你目前是「${esc(me())}」。<button type="button" id="switchMe" class="link">換人</button></p>
       <label>介面配色（只影響這台裝置）</label>${themePicker()}
-      <button type="button" id="itemTrashBtn" class="trash-entry">${ico('trash')} 這趟旅程的垃圾桶（${(state.data.trashItems || []).length + (state.data.trashPhotos || []).length}）</button>`,
+      <button type="button" id="itemTrashBtn" class="trash-entry">${ico('trash')}<span>這趟旅程的垃圾桶</span><em>${(state.data.trashItems || []).length + (state.data.trashPhotos || []).length} 項 ›</em></button>`,
     onDelete: async () => {
       local.toTrash({ id: state.id, name: t.name, start: t.start, end: t.end });
       showHome(); toast(`已把「${t.name}」移到垃圾桶，可以從首頁的垃圾桶還原`);

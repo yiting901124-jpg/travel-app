@@ -88,6 +88,9 @@ export const addPhoto = (tripId, photo) => setDoc(doc(sub(tripId, 'photos'), new
 export const patchPhoto = (tripId, id, data) => updateDoc(doc(sub(tripId, 'photos'), id), data);
 export const removePhoto = (tripId, id) => updateDoc(doc(sub(tripId, 'photos'), id), { deleted: Date.now() });
 export const restorePhoto = (tripId, id) => updateDoc(doc(sub(tripId, 'photos'), id), { deleted: 0 });
+// 只有在垃圾桶裡按「刪除」才會真的刪掉
+export const purgeItem = (tripId, id) => deleteDoc(doc(sub(tripId, 'items'), id));
+export const purgePhoto = (tripId, id) => deleteDoc(doc(sub(tripId, 'photos'), id));
 
 // 「我的日記」：存在 users/{自己的uid}/trips/{旅程}/ 底下，資料庫規則只允許本人讀寫
 const privCol = (tripId, name) => collection(db, 'users', auth.currentUser.uid, 'trips', tripId, name);
