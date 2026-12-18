@@ -1765,12 +1765,21 @@ const linksRow = b => (b.address || b.phone) ? `<div class="links">
   ${b.address ? `<a target="_blank" rel="noopener" href="${esc(mapsSearch(b.address))}">${ico('pin')} 開啟地圖</a>` : ''}
   ${b.phone ? `<a href="tel:${esc(b.phone)}">${ico('phone')} ${esc(b.phone)}</a>` : ''}</div>` : '';
 
+// 搭乘成員：沒指定（空陣列）= 全團
+const ridersOf = b => (b.riders && b.riders.length ? b.riders : info().members);
+const ridesMe = b => !isMove(b) || ridersOf(b).includes(me());
+const ridersTag = b => {
+  if (!b.riders || !b.riders.length || b.riders.length >= info().members.length) return '<div class="riders all">全團</div>';
+  return `<div class="riders">${b.riders.map(n => `<span><b style="background:${memberColor(n)}">${esc(n.slice(0, 1))}</b>${esc(n)}</span>`).join('')}</div>`;
+};
+
 function moveCard(b) {
   const m = MODES[modeOf(b)] || MODES.other;
   const big = v => `<b class="${(v || '').length > 3 ? 'long' : ''}">${esc(v || '—')}</b>`;
   return `
   <article class="bk" data-id="${b.id}">
     <div class="bk-top"><span class="mode">${ico(m.icon)} ${m.label}</span>${b.leg ? `<span class="leg-tag">${esc(b.leg)}</span>` : ''} <small>${b.date ? fmtDay(b.date) : ''}</small></div>
+    ${info().members.length > 1 ? ridersTag(b) : ''}
     <div class="route">
       <div class="end">${big(b.from)}<small>${esc(b.fromName || '')}</small></div>
       <div class="mid"><i></i>${b.duration ? `${m.dur || ''}約 ${esc(b.duration)}` : ''}</div>
@@ -1836,12 +1845,12 @@ function bookBanner(tab, list) {
   const next = list.find(b => (b.date || '') >= now) || list[0];
   if (!list.length) return '';
   if (tab === 'move') {
-    const f = list.filter(isMove);
+    const f = list.filter(isMove).filter(ridesMe);
     const nf = f.find(b => (b.date || '') >= now) || f[0];
     if (!nf) return '';
     const m = MODES[modeOf(nf)] || MODES.other;
     const tip = modeOf(nf) === 'plane' ? '記得提早 2～3 小時到機場報到' : `${m.label}${nf.from ? `・${esc(nf.from)} 出發` : ''}`;
-    return `<div class="banner"><b>${f.length}</b><span>筆交通・下一個：${nf.date ? fmtDay(nf.date) : ''} ${esc(nf.time || '')} ${esc(m.label)}<br>${tip}</span></div>`;
+    return `<div class="banner"><b>${f.length}</b><span>筆${info().members.length > 1 ? '我的' : ''}交通・下一個：${nf.date ? fmtDay(nf.date) : ''} ${esc(nf.time || '')} ${esc(m.label)}<br>${tip}</span></div>`;
   }
   if (tab === 'hotel') {
     // 晚數：每筆住宿涵蓋的夜晚（沒填退房日算 1 晚），同一晚重複只算一次；飯店數：同名只算一間
@@ -1872,7 +1881,9 @@ function renderBookings() {
   const tab = BOOK_TABS.some(t => t[0] === state.bookTab) ? state.bookTab : 'move';
   const all = itemsOf('booking').sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || (a.time || '').localeCompare(b.time || ''));
   const list = all.filter(b => bookTab(b.type) === tab);
-  const moves = list.filter(isMove);
+  const multi = info().members.length > 1;
+  const mineOnly = multi && state.moveMine;
+  const moves = list.filter(isMove).filter(b => !mineOnly || ridesMe(b));
   const others = tab === 'move' ? list.filter(b => !isMove(b)) : [];
   const [, icon, label] = BOOK_TABS.find(t => t[0] === tab);
   const hints = { move: '機票、火車、高鐵、巴士、計程車都放這裡；新增時選交通工具，欄位會自動換。', hotel: '入住、退房時間和地址都在卡片上，點「開啟地圖」直接導航。', food: '依日期排好，訂位時間、人數和訂位編號一目了然。' };
@@ -1882,7 +1893,12 @@ function renderBookings() {
     <section class="bk-sec">
       <h2>${ico(icon)} ${label}</h2>
       <p class="sub">${hints[tab]}</p>
+      ${tab === 'move' && multi ? `<div class="segmented move-scope">
+        <button data-mm="all" class="${mineOnly ? '' : 'active'}">全部交通</button>
+        <button data-mm="mine" class="${mineOnly ? 'active' : ''}">只看我的（${esc(me())}）</button>
+      </div>` : ''}
       ${list.length ? '' : `<p class="empty">還沒有${label}資料</p>`}
+      ${list.length && tab === 'move' && mineOnly && !moves.length ? '<p class="empty">還沒有你搭乘的交通</p>' : ''}
       <div class="bookings">
         ${tab === 'move' ? moves.map(moveCard).join('') : list.map(tab === 'hotel' ? hotelCard : foodCard).join('')}
         ${others.length ? `<h3>其他票券</h3>${others.map(otherCard).join('')}` : ''}
@@ -1894,6 +1910,7 @@ function renderBookings() {
       <input type="file" id="scanIn" accept="image/*,application/pdf" multiple hidden />
     </section>`;
   document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { state.bookTab = b.dataset.bt; render(); });
+  document.querySelectorAll('[data-mm]').forEach(b => b.onclick = () => { state.moveMine = b.dataset.mm === 'mine'; render(); });
   $('#scanBook').onclick = () => $('#scanIn').click();
   $('#scanIn').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) scanBookings(fs); };
   $('#addBook').onclick = () => editBooking({ kind: 'booking', type: tab === 'move' ? 'transport' : tab, mode: 'plane', title: '', date: info().start, time: '', endDate: '', code: '', address: '', phone: '', note: '', leg: tab === 'move' ? (list.length ? '回程' : '去程') : '', created: Date.now() }, true);
@@ -1933,6 +1950,8 @@ function bookingForm(b) {
     <div class="grid2">${row('fromT', 'fromTerminal', '')}${row('toT', 'toTerminal', '')}</div>
     <div class="grid2">${row('seat', 'seat', '')}${row('bag', 'baggage', '')}</div>
     <div class="grid2">${row('fare', 'fare', '')}${row('phone', 'phone', '電話', 'type="tel"')}</div>
+    ${info().members.length > 1 ? `<fieldset class="riders-pick"><legend>搭乘成員（沒搭的取消勾選）</legend>${info().members.map(n => `
+      <label class="check"><input type="checkbox" name="riders" value="${esc(n)}" ${!b.riders || !b.riders.length || b.riders.includes(n) ? 'checked' : ''} /> ${esc(n)}</label>`).join('')}</fieldset>` : ''}
     ${inp('code', '確認碼 / 訂位代號', 'autocapitalize="characters"')}
     <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
   }
@@ -2105,6 +2124,10 @@ function editBooking(b, isNew) {
         if (data.mode === 'plane') { for (const k of ['from', 'to']) if (/^[a-z]{3}$/i.test(data[k])) data[k] = data[k].toUpperCase(); }
         data.type = 'transport';
         data.title = [data.airline, data.flightNo].filter(Boolean).join(' ') || `${data.from}→${data.to}`;
+      }
+      if (kind === 'transport' && info().members.length > 1) {
+        const picked = fd.getAll('riders');
+        data.riders = !picked.length || picked.length >= info().members.length ? [] : picked;
       }
       return safely(store.putItem(state.id, { ...b, ...data }));
     },

@@ -513,3 +513,10 @@ html[data-theme=coral] {
 .scope-tabs button.on { background: var(--accent); color: #fff; }
 .scope-hint { margin: 6px 2px 12px; }
 .card.warn { background: var(--sun-soft); border-color: var(--sun); color: var(--ink); font-size: .85rem; padding: 10px 14px; margin: 0 0 10px; }
+
+.riders { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px 0; }
+.riders span { display: inline-flex; align-items: center; gap: 4px; font-size: .78rem; background: var(--bg); border-radius: 99px; padding: 2px 8px 2px 2px; }
+.riders span b { width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: .7rem; display: grid; place-items: center; }
+.riders.all { font-size: .78rem; color: var(--muted); }
+.move-scope { margin: 0 0 12px; }
+.riders-pick label.check { font-size: .9rem; }
