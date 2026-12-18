@@ -367,6 +367,7 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 .route .end b.long { font-size: 1.2rem; line-height: 1.25; }
 .route .mid { min-width: 70px; }
 #dialogBody .grid2:not(:has(> label:not([hidden]))) { display: none; }
+#dialogBody .grid2:has(> label[hidden]) { grid-template-columns: 1fr; }
 
 /* 日記：每天的片段 */
 .moments { padding-bottom: 90px; }

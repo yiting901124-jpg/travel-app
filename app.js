@@ -1859,7 +1859,7 @@ function applyModeLabels() {
   const sel = $('#modeSel');
   if (!sel) return;
   const m = MODES[sel.value] || MODES.other;
-  const names = { co: m.co, no: m.no, from: m.from, to: m.to, dep: m.dep + '時間', arr: m.arr + '時間', dur: m.dur ? `${m.dur}時間（可不填）` : '', fromT: m.fromT, toT: m.toT, seat: m.seat, bag: m.bag, fare: m.fare || '' };
+  const names = { co: m.co, no: m.no, from: m.from, to: m.to, dep: m.dep + '時間', arr: m.arr + '時間', dur: m.dur ? `${m.dur}時間（可不填）` : '', fromT: m.fromT, toT: m.toT, seat: m.seat, bag: sel.value === 'plane' ? '' : m.bag, fare: m.fare || '', fromN: sel.value === 'plane' ? '' : '補充說明', toN: sel.value === 'plane' ? '' : '補充說明', phone: sel.value === 'plane' ? '' : '電話' };
   document.querySelectorAll('#dialogBody [data-f]').forEach(l => {
     const key = l.dataset.f;
     if (!(key in names)) return;
