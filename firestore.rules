@@ -7,6 +7,10 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+    // 「我的日記」等私人資料：users/{uid}/trips/{tripId}/clips|notes，只有本人能讀寫
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
 
     match /trips/{tripId} {
       allow get, create, update, delete: if request.auth != null;

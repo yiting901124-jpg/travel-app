@@ -70,6 +70,7 @@ export async function deleteTrip(id) {
     await batch.commit();
   }
   await deleteDoc(tripRef(id));
+  await deletePrivate(id).catch(e => console.warn('private cleanup', e));
 }
 
 export const putItem = (tripId, item) => {
@@ -85,10 +86,25 @@ export const addPhoto = (tripId, photo) => setDoc(doc(sub(tripId, 'photos'), new
 export const patchPhoto = (tripId, id, data) => updateDoc(doc(sub(tripId, 'photos'), id), data);
 export const removePhoto = (tripId, id) => deleteDoc(doc(sub(tripId, 'photos'), id));
 
+// 「我的日記」：存在 users/{自己的uid}/trips/{旅程}/ 底下，資料庫規則只允許本人讀寫
+const privCol = (tripId, name) => collection(db, 'users', auth.currentUser.uid, 'trips', tripId, name);
+export const addPrivateClip = (tripId, clip) => setDoc(doc(privCol(tripId, 'clips'), newId()), clip);
+export const patchPrivateClip = (tripId, id, data) => updateDoc(doc(privCol(tripId, 'clips'), id), data);
+export const removePrivateClip = (tripId, id) => deleteDoc(doc(privCol(tripId, 'clips'), id));
+export const setPrivateNote = (tripId, day, data) => setDoc(doc(privCol(tripId, 'notes'), day), data, { merge: true });
+async function deletePrivate(tripId) {
+  for (const name of ['clips', 'notes']) {
+    const snap = await getDocs(privCol(tripId, name));
+    const batch = writeBatch(db);
+    snap.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
 // 訂閱整個旅程；任何旅伴改了東西，onChange 都會拿到最新的完整資料
 export function watchTrip(id, onChange, onError) {
-  const data = { id, info: null, items: [], diary: {}, photos: [] };
-  const ready = { info: false, items: false, diary: false, photos: false };
+  const data = { id, info: null, items: [], diary: {}, photos: [], privClips: [], privNotes: {}, privError: null };
+  const ready = { info: false, items: false, diary: false, photos: false, privClips: false, privNotes: false };
   const emit = key => { ready[key] = true; if (Object.values(ready).every(Boolean)) onChange(data); };
   const list = snap => snap.docs.map(d => ({ id: d.id, ...d.data() }));
   const unsubs = [
@@ -98,6 +114,11 @@ export function watchTrip(id, onChange, onError) {
       data.diary = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); emit('diary');
     }, onError),
     onSnapshot(sub(id, 'photos'), s => { data.photos = list(s); emit('photos'); }, onError),
+    // 私人資料讀不到（例如規則還沒更新）時不擋住整個旅程
+    onSnapshot(privCol(id, 'clips'), s => { data.privClips = list(s); data.privError = null; emit('privClips'); },
+      e => { console.warn('private clips', e); data.privError = e.code || e.message; emit('privClips'); }),
+    onSnapshot(privCol(id, 'notes'), s => { data.privNotes = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); emit('privNotes'); },
+      e => { console.warn('private notes', e); data.privError = e.code || e.message; emit('privNotes'); }),
   ];
   return () => unsubs.forEach(u => u());
 }

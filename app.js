@@ -834,8 +834,9 @@ const MEMBER_COLORS = ['#5E8C61', '#E9A94B', '#C1453B', '#4F7F9C', '#8A6BB0', '#
 const memberColor = name => MEMBER_COLORS[Math.max(0, info().members.indexOf(name)) % MEMBER_COLORS.length];
 const nowTime = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const clipTime = c => c.time || nowTime(new Date(c.created || Date.now()));
-const inScope = p => state.diaryScope === 'mine' ? (p.private && p.by === me()) : !p.private;
-const clipsOf = day => state.data.photos.filter(p => p.day === day && inScope(p)).sort((a, b) => clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
+const scopeClips = () => state.diaryScope === 'mine' ? state.data.privClips.map(c => ({ ...c, private: true })) : state.data.photos.filter(p => !p.private);
+const findClip = id => scopeClips().find(c => c.id === id);
+const clipsOf = day => scopeClips().filter(p => p.day === day).sort((a, b) => clipTime(a).localeCompare(clipTime(b)) || (a.created || 0) - (b.created || 0));
 const clipCover = c => (c.type === 'video' ? c.poster : c.src) || '';
 const HOUR_NAME = h => (h < 5 ? '深夜' : h < 11 ? '早上' : h < 14 ? '中午' : h < 17 ? '下午' : h < 19 ? '傍晚' : '晚上');
 
@@ -865,7 +866,8 @@ const scopeTabs = () => `
     <button data-scope="shared" class="${state.diaryScope === 'mine' ? '' : 'on'}">${ico('person')} 共編日記</button>
     <button data-scope="mine" class="${state.diaryScope === 'mine' ? 'on' : ''}">${ico('book')} 我的日記</button>
   </div>
-  <p class="hint scope-hint">${state.diaryScope === 'mine' ? '只有你看得到這裡的片段和日記，不會出現在旅程回顧裡。' : '全團一起記錄，大家拍的片段和日記都會出現在這裡。'}</p>`;
+  <p class="hint scope-hint">${state.diaryScope === 'mine' ? '存在你自己的帳號空間，只有你讀得到，不會出現在旅程回顧裡。' : '全團一起記錄，大家拍的片段和日記都會出現在這裡。'}</p>
+  ${state.diaryScope === 'mine' && state.data.privError ? `<p class="card warn">私人空間暫時無法使用（${esc(state.data.privError)}）。資料庫規則可能還沒更新。</p>` : ''}`;
 const bindScopeTabs = () => document.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { state.diaryScope = b.dataset.scope; render(); });
 
 function renderDiary() {
@@ -876,7 +878,7 @@ function renderDiary() {
   const hours = [...new Set(clips.map(c => clipTime(c).slice(0, 2)))];
   const entries = state.data.diary[state.day]?.entries || {};
   const personal = state.diaryScope === 'mine';
-  const mine = (personal ? state.data.diary[state.day]?.private?.[me()]?.text : entries[me()]?.text) || '';
+  const mine = (personal ? state.data.privNotes[state.day]?.text : entries[me()]?.text) || '';
   const others = personal ? [] : Object.entries(entries).filter(([w, e]) => w !== me() && e.text);
   $('#view').innerHTML = `
     ${dayStrip()}
@@ -914,13 +916,13 @@ function renderDiary() {
   if ($('#playDay')) $('#playDay').onclick = () => openPlayer(state.day);
   $('#capture').onclick = captureMenu;
   $('#openRecap').onclick = () => { state.tab = 'recap'; render(); window.scrollTo(0, 0); };
-  document.querySelectorAll('.moments [data-clip]').forEach(el => el.onclick = () => clipDialog(state.data.photos.find(p => p.id === el.dataset.clip)));
+  document.querySelectorAll('.moments [data-clip]').forEach(el => el.onclick = () => clipDialog(findClip(el.dataset.clip)));
 
   const day = state.day;
   let timer;
   const saveText = async value => {
-    const entry = { [me()]: { text: value, at: Date.now() } };
-    await safely(store.setDiary(state.id, day, personal ? { private: entry } : { entries: entry }));
+    if (personal) await safely(store.setPrivateNote(state.id, day, { text: value, at: Date.now() }));
+    else await safely(store.setDiary(state.id, day, { entries: { [me()]: { text: value, at: Date.now() } } }));
     const s = $('#saved'); if (s) s.textContent = '已儲存';
   };
   $('#diaryText').oninput = e => {
@@ -1031,10 +1033,9 @@ function captionDialog(clip) {
 
 async function saveClip(c) {
   const doc = { day: state.day, type: c.type, src: c.src, caption: c.caption || '', time: c.time, by: me(), created: Date.now() };
-  if (state.diaryScope === 'mine') doc.private = true;
   if (c.poster) doc.poster = c.poster;
   if (doc.src.length + (doc.poster || '').length > 1_000_000) { toast('檔案太大，請換一個比較短或比較小的'); return; }
-  try { await store.addPhoto(state.id, doc); } catch (err) { console.error(err); toast('上傳失敗：' + (err.code || err.message)); }
+  try { await (state.diaryScope === 'mine' ? store.addPrivateClip(state.id, doc) : store.addPhoto(state.id, doc)); } catch (err) { console.error(err); toast('上傳失敗：' + (err.code || err.message)); }
 }
 
 const blobToDataUrl = blob => new Promise((resolve, reject) => {
@@ -1136,8 +1137,8 @@ function clipDialog(c) {
       <div class="cap-preview big">${c.type === 'video' ? `<video src="${c.src}" autoplay loop playsinline controls></video>` : `<img src="${c.src}" alt="" />`}</div>
       <label>說明<input name="caption" maxlength="40" value="${esc(c.caption || '')}" /></label>
       <label>時間<input type="time" name="time" value="${esc(clipTime(c))}" /></label>`,
-    onDelete: () => safely(store.removePhoto(state.id, c.id)),
-    onOk: fd => safely(store.patchPhoto(state.id, c.id, { caption: (fd.get('caption') || '').trim(), time: fd.get('time') || clipTime(c) })),
+    onDelete: () => safely((c.private ? store.removePrivateClip : store.removePhoto)(state.id, c.id)),
+    onOk: fd => safely((c.private ? store.patchPrivateClip : store.patchPhoto)(state.id, c.id, { caption: (fd.get('caption') || '').trim(), time: fd.get('time') || clipTime(c) })),
   });
 }
 

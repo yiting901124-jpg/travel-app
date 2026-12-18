@@ -507,3 +507,4 @@ html[data-theme=coral] {
 .scope-tabs button .ico { width: 20px; height: 20px; }
 .scope-tabs button.on { background: var(--accent); color: #fff; }
 .scope-hint { margin: 6px 2px 12px; }
+.card.warn { background: var(--sun-soft); border-color: var(--sun); color: var(--ink); font-size: .85rem; padding: 10px 14px; margin: 0 0 10px; }
