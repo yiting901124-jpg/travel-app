@@ -1545,13 +1545,13 @@ const bookTab = t => (t === 'hotel' || t === 'food') ? t : 'move';
 // 交通工具：每種有自己的圖示與欄位名稱
 const MODES = {
   plane: { label: '飛機', icon: 'plane', co: '航空公司', no: '航班編號', from: '出發機場', to: '抵達機場', dep: '起飛', arr: '抵達', fromT: '出發航廈', toT: '抵達航廈', seat: '座位', bag: '行李', dur: '飛行' },
-  hsr: { label: '高鐵 / 新幹線', icon: 'train', co: '鐵路公司', no: '車次', from: '出發站', to: '抵達站', dep: '發車', arr: '抵達', fromT: '出發月台', toT: '', seat: '車廂 / 座位', bag: '', dur: '車程' },
-  train: { label: '火車 / 電車', icon: 'train', co: '鐵路公司', no: '車次', from: '出發站', to: '抵達站', dep: '發車', arr: '抵達', fromT: '出發月台', toT: '', seat: '車廂 / 座位', bag: '', dur: '車程' },
-  bus: { label: '巴士 / 客運', icon: 'bus', co: '客運公司', no: '班次', from: '上車站', to: '下車站', dep: '發車', arr: '抵達', fromT: '乘車處', toT: '', seat: '座位', bag: '', dur: '車程' },
-  taxi: { label: '計程車 / 接送', icon: 'car', co: '車行 / App', no: '車號', from: '上車地點', to: '目的地', dep: '上車', arr: '預計抵達', fromT: '', toT: '', seat: '', bag: '', dur: '車程', fare: '費用' },
+  hsr: { label: '高鐵 / 新幹線', icon: 'train', co: '', no: '車次', from: '出發站', to: '抵達站', dep: '發車', arr: '抵達', fromT: '', toT: '', seat: '車廂 / 座位', bag: '', dur: '車程' },
+  train: { label: '火車 / 電車', icon: 'train', co: '', no: '車次', from: '出發站', to: '抵達站', dep: '發車', arr: '抵達', fromT: '', toT: '', seat: '車廂 / 座位', bag: '', dur: '車程' },
+  bus: { label: '巴士 / 客運', icon: 'bus', co: '', no: '班次', from: '上車站', to: '下車站', dep: '發車', arr: '抵達', fromT: '', toT: '', seat: '座位', bag: '', dur: '車程' },
+  taxi: { label: '計程車 / 接送', icon: 'car', co: '', no: '車號', from: '上車地點', to: '目的地', dep: '上車', arr: '預計抵達', fromT: '', toT: '', seat: '', bag: '', dur: '車程', fare: '費用' },
   rental: { label: '租車', icon: 'car', co: '租車公司', no: '車型', from: '取車地點', to: '還車地點', dep: '取車', arr: '還車', fromT: '', toT: '', seat: '', bag: '', dur: '', fare: '費用' },
-  ferry: { label: '船 / 渡輪', icon: 'ship', co: '船公司', no: '班次', from: '出發港', to: '抵達港', dep: '開船', arr: '抵達', fromT: '碼頭', toT: '', seat: '座位 / 艙等', bag: '行李', dur: '航程' },
-  other: { label: '其他', icon: 'flag', co: '公司', no: '班次', from: '出發地', to: '抵達地', dep: '出發', arr: '抵達', fromT: '', toT: '', seat: '座位', bag: '', dur: '時間', fare: '費用' },
+  ferry: { label: '船 / 渡輪', icon: 'ship', co: '', no: '班次', from: '出發港', to: '抵達港', dep: '開船', arr: '抵達', fromT: '', toT: '', seat: '座位 / 艙等', bag: '', dur: '航程' },
+  other: { label: '其他', icon: 'flag', co: '', no: '班次', from: '出發地', to: '抵達地', dep: '出發', arr: '抵達', fromT: '', toT: '', seat: '座位', bag: '', dur: '時間', fare: '費用' },
 };
 const isMove = b => ['transport', 'flight', 'train', 'car'].includes(b.type) || !BOOK_TYPES[b.type];
 const modeOf = b => b.mode || ({ flight: 'plane', train: 'train', car: 'rental' }[b.type]) || 'plane';
@@ -1575,7 +1575,7 @@ function moveCard(b) {
       <div class="end r">${big(b.to)}<small>${esc(b.toName || '')}</small></div>
     </div>
     <div class="grid">
-      ${field(m.co, b.airline)}${field(m.no, b.flightNo)}
+      ${m.co ? field(m.co, b.airline) : ''}${field(m.no, b.flightNo)}
       ${field(m.dep, b.time)}${field(m.arr, b.arrTime)}
       ${m.fromT ? field(m.fromT, b.fromTerminal) : ''}${m.toT ? field(m.toT, b.toTerminal) : ''}
       ${m.seat ? field(m.seat, b.seat) : ''}${m.bag ? field(m.bag, b.baggage) : ''}
@@ -1859,7 +1859,7 @@ function applyModeLabels() {
   const sel = $('#modeSel');
   if (!sel) return;
   const m = MODES[sel.value] || MODES.other;
-  const names = { co: m.co, no: m.no, from: m.from, to: m.to, dep: m.dep + '時間', arr: m.arr + '時間', dur: m.dur ? `${m.dur}時間（可不填）` : '', fromT: m.fromT, toT: m.toT, seat: m.seat, bag: sel.value === 'plane' ? '' : m.bag, fare: m.fare || '', fromN: sel.value === 'plane' ? '' : '補充說明', toN: sel.value === 'plane' ? '' : '補充說明', phone: sel.value === 'plane' ? '' : '電話' };
+  const names = { co: m.co, no: m.no, from: m.from, to: m.to, dep: m.dep + '時間', arr: m.arr + '時間', dur: m.dur ? `${m.dur}時間（可不填）` : '', fromT: m.fromT, toT: m.toT, seat: m.seat, bag: '', fare: m.fare || '', fromN: '', toN: '', phone: '' };
   document.querySelectorAll('#dialogBody [data-f]').forEach(l => {
     const key = l.dataset.f;
     if (!(key in names)) return;
