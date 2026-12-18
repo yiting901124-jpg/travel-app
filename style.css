@@ -467,3 +467,8 @@ label:has(> .ap-list) { position: relative; }
 .grid2 > label:nth-child(2) .ap-list { left: -60%; right: 0; }
 .bk-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .bk-sec .add.scan { background: var(--sun-soft); border-color: var(--sun); color: var(--ink); display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
+.prep-tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 6px; font-size: .95rem; }
+.prep-tabs button .ico { width: 20px; height: 20px; }
+.prep-tabs button small { font-size: .75rem; opacity: .8; font-weight: 500; }
+.prep-list { margin-top: 8px; }
+.empty-pack .row { justify-content: center; margin-top: 10px; }

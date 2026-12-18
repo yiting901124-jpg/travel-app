@@ -104,7 +104,7 @@ async function signOutGoogle() {
 }
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', diaryView: 'today', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, prepList: 'todo', diaryView: 'today', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -203,7 +203,7 @@ function newTrip() {
       const t = readTripFields(fd);
       const name = fd.get('me').trim();
       t.members = [name];
-      const items = [...seedItems(DEFAULT_TODO, 'todo'), ...seedItems(DEFAULT_PACKING, 'pack')];
+      const items = [...seedItems(DEFAULT_TODO, 'todo', name), ...seedItems(DEFAULT_PACKING, 'pack', name)];
       try {
         const id = await store.createTrip(t, items);
         local.setMe(id, name);
@@ -672,64 +672,58 @@ function editExpense(e, isNew) {
 
 /* ---------- 行李清單 ---------- */
 // 共用清單：owner 是空的；我的清單：owner 是自己的名字（每位旅伴各一份）
-const packOwner = () => (state.packView === 'mine' ? me() : '');
+const packOwner = () => me();
 const packList = () => itemsOf('pack').filter(p => (p.owner || '') === packOwner());
 
 function renderPack() {
-  const mine = state.packView === 'mine';
   const all = packList();
   const LISTS = [
     { key: 'todo', title: '行前待辦', icon: 'calendar', addText: '新增待辦', empty: '出發前要辦的事，例如換外幣、買網卡', tpl: DEFAULT_TODO },
     { key: 'pack', title: '行李準備', icon: 'pack', addText: '新增物品', empty: '要帶的東西，例如護照、充電器', tpl: DEFAULT_PACKING },
   ];
+  const l = LISTS.find(x => x.key === state.prepList) || LISTS[0];
   const stat = arr => ({ done: arr.filter(p => p.done).length, total: arr.length });
-  const total = stat(all);
-  const pct = total.total ? Math.round(total.done / total.total * 100) : 0;
-  const cheer = !total.total ? '先加入要準備的項目吧' : pct === 100 ? '全部準備好了，出發吧！' : pct >= 70 ? '快好了，再加把勁' : pct >= 30 ? '準備進行中' : '慢慢來，一項一項打勾';
+  const items = all.filter(p => listOf(p) === l.key);
+  const st = stat(items);
+  const pct = st.total ? Math.round(st.done / st.total * 100) : 0;
+  const cheer = !st.total ? '先加入要準備的項目吧' : pct === 100 ? `${l.title}全部完成，太棒了！` : pct >= 70 ? '快好了，再加把勁' : pct >= 30 ? '準備進行中' : '慢慢來，一項一項打勾';
+  const cats = [...new Set(items.map(p => p.category || '其他'))];
+  const oldShared = itemsOf('pack').filter(p => !p.owner && listOf(p) === l.key);
   $('#view').innerHTML = `
     <section>
-      <div class="segmented">
-        <button data-view="shared" class="${mine ? '' : 'active'}">共用清單</button>
-        <button data-view="mine" class="${mine ? 'active' : ''}">我的清單</button>
+      <div class="segmented prep-tabs">${LISTS.map(x => { const s2 = stat(all.filter(p => listOf(p) === x.key)); return `
+        <button data-list="${x.key}" class="${x.key === l.key ? 'active' : ''}">${ico(x.icon)} ${x.title} <small>${s2.done}/${s2.total}</small></button>`; }).join('')}
       </div>
-      <p class="hint">${mine
-        ? `只有「${esc(me())}」會看到這份清單，其他旅伴各有自己的。`
-        : '全部旅伴一起看同一份，可以指定誰負責。'}</p>
+      <p class="hint">這是「${esc(me())}」自己的清單，其他旅伴各有自己的。</p>
       <div class="card progress prep-progress">
-        <div class="prep-head"><div><small>整體準備進度</small><strong>${pct}%</strong></div>
-          <span class="prep-count">${total.done} / ${total.total} 項完成</span></div>
+        <div class="prep-head"><div><small>${l.title}進度</small><strong>${pct}%</strong></div>
+          <span class="prep-count">${st.done} / ${st.total} 項完成</span></div>
         <div class="bar"><span style="width:${pct}%"></span></div>
         <p class="prep-cheer">${cheer}</p>
-        <div class="prep-split">${LISTS.map(l => { const st = stat(all.filter(p => listOf(p) === l.key)); return `
-          <a href="#prep-${l.key}">${ico(l.icon)} ${l.title} <b>${st.done}/${st.total}</b></a>`; }).join('')}</div>
       </div>
-      ${LISTS.map(l => {
-        const items = all.filter(p => listOf(p) === l.key);
-        const st = stat(items);
-        const cats = [...new Set(items.map(p => p.category || '其他'))];
-        return `
-        <div class="prep-list" id="prep-${l.key}">
-          <h2>${ico(l.icon)} ${l.title} <small>${st.done} / ${st.total} 完成</small></h2>
-          ${items.length ? cats.map(c => `
-            <h3>${esc(c)}</h3>
-            <ul class="pack">${items.filter(p => (p.category || '其他') === c).map(p => `
-              <li class="${p.done ? 'done' : ''}">
-                <label><input type="checkbox" data-id="${p.id}" ${p.done ? 'checked' : ''} /><span>${esc(p.name)}</span>
-                ${p.who && !mine ? `<small class="who">${esc(p.who)}</small>` : ''}</label>
-                <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">${ico('edit')}</button>
-                <button class="icon-btn small" data-remove="${p.id}" aria-label="移除">${ico('close')}</button>
-              </li>`).join('')}
-            </ul>`).join('') : `
-            <div class="card empty-pack"><p>${l.empty}</p>
-              <button data-tpl="${l.key}">帶入常用項目</button></div>`}
-          <form class="quick-add" data-list="${l.key}">
-            <input name="name" placeholder="${l.addText}…" autocomplete="off" />
-            <button class="primary" aria-label="${l.addText}">＋</button>
-          </form>
-        </div>`;
-      }).join('')}
-      ${total.done ? '<div class="row"><button id="resetPack">全部取消勾選</button></div>' : ''}
+      <div class="prep-list">
+        ${items.length ? cats.map(c => `
+          <h3>${esc(c)}</h3>
+          <ul class="pack">${items.filter(p => (p.category || '其他') === c).map(p => `
+            <li class="${p.done ? 'done' : ''}">
+              <label><input type="checkbox" data-id="${p.id}" ${p.done ? 'checked' : ''} /><span>${esc(p.name)}</span></label>
+              <button class="icon-btn small" data-edit="${p.id}" aria-label="編輯">${ico('edit')}</button>
+              <button class="icon-btn small" data-remove="${p.id}" aria-label="移除">${ico('close')}</button>
+            </li>`).join('')}
+          </ul>`).join('') : `
+          <div class="card empty-pack"><p>${l.empty}</p>
+            <div class="row">
+              <button data-tpl="${l.key}">帶入常用項目</button>
+              ${oldShared.length ? `<button data-copy="${l.key}">沿用之前的清單（${oldShared.length} 項）</button>` : ''}
+            </div></div>`}
+        <form class="quick-add" data-list="${l.key}">
+          <input name="name" placeholder="${l.addText}…" autocomplete="off" />
+          <button class="primary" aria-label="${l.addText}">＋</button>
+        </form>
+      </div>
+      ${st.done ? '<div class="row"><button id="resetPack">全部取消勾選</button></div>' : ''}
     </section>`;
+  document.querySelectorAll('.prep-tabs button').forEach(b => b.onclick = () => { state.prepList = b.dataset.list; render(); });
   document.querySelectorAll('.pack input[type=checkbox]').forEach(cb =>
     cb.onchange = () => safely(store.patchItem(state.id, cb.dataset.id, { done: cb.checked })));
   document.querySelectorAll('.pack [data-edit]').forEach(b =>
@@ -743,20 +737,20 @@ function renderPack() {
     e.preventDefault();
     const input = f.elements.namedItem('name'); const name = input.value.trim();
     if (!name) { editPack({ kind: 'pack', list: f.dataset.list, name: '', category: '其他', done: false, who: '', owner: packOwner(), created: Date.now() }, true); return; }
-    safely(store.putItem(state.id, { kind: 'pack', list: f.dataset.list, name, category: '其他', done: false, who: '', ...(packOwner() ? { owner: packOwner() } : {}), created: Date.now() }));
+    safely(store.putItem(state.id, { kind: 'pack', list: f.dataset.list, name, category: '其他', done: false, who: '', owner: packOwner(), created: Date.now() }));
     input.value = '';
   });
-  document.querySelectorAll('.segmented button').forEach(b => b.onclick = () => { state.packView = b.dataset.view; render(); });
   document.querySelectorAll('[data-tpl]').forEach(btn => btn.onclick = async () => {
     btn.disabled = true;
-    const l = LISTS.find(x => x.key === btn.dataset.tpl);
     for (const it of seedItems(l.tpl, l.key, packOwner())) await safely(store.putItem(state.id, it));
   });
-  document.querySelectorAll('.prep-split a').forEach(a => a.onclick = e => {
-    e.preventDefault(); document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    const now = Date.now();
+    for (const [i, p] of oldShared.entries()) await safely(store.putItem(state.id, { kind: 'pack', list: l.key, name: p.name, category: p.category || '其他', done: !!p.done, who: '', owner: packOwner(), created: now + i }));
   });
   const reset = $('#resetPack');
-  if (reset) reset.onclick = () => all.filter(p => p.done).forEach(p => safely(store.patchItem(state.id, p.id, { done: false })));
+  if (reset) reset.onclick = () => items.filter(p => p.done).forEach(p => safely(store.patchItem(state.id, p.id, { done: false })));
 }
 
 function editPack(p, isNew) {
