@@ -30,12 +30,12 @@ export async function init() {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
-  await new Promise(resolve => {
-    const stop = onAuthStateChanged(auth, user => {
-      if (user) { stop(); resolve(); }
-    });
-    signInAnonymously(auth).catch(err => { console.error(err); resolve(); });
-  });
+  // 先等 Firebase 從裝置還原上次的登入（Google 帳號），沒有才匿名登入。
+  // 之前每次開啟都直接匿名登入，會把已登入的 Google 帳號換掉。
+  await auth.authStateReady();
+  if (!auth.currentUser) {
+    await signInAnonymously(auth).catch(err => console.error(err));
+  }
 }
 
 export function newId() {
