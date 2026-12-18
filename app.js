@@ -104,7 +104,7 @@ async function signOutGoogle() {
 }
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
+const state = { id: null, data: null, tab: 'plan', day: null, packView: 'shared', bookTab: 'flight', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -1170,55 +1170,192 @@ function previewImport(items) {
 }
 
 /* ---------- 訂位資訊卡 ---------- */
-const BOOK_TYPES = { flight: ['plane', '機票'], hotel: ['hotel', '住宿'], car: ['car', '租車'], train: ['train', '交通'], ticket: ['ticket', '門票 / 活動'], other: ['flag', '其他'] };
+const BOOK_TYPES = { flight: ['plane', '機票'], hotel: ['hotel', '住宿'], food: ['food', '餐廳'], car: ['car', '租車'], train: ['train', '交通'], ticket: ['ticket', '門票 / 活動'], other: ['flag', '其他'] };
+const BOOK_TABS = [['flight', 'plane', '機票'], ['hotel', 'hotel', '住宿'], ['food', 'food', '餐廳']];
+const bookTab = t => (t === 'hotel' || t === 'food') ? t : 'flight';
+const mapsSearch = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+const nightsOf = b => (b.date && b.endDate) ? Math.max(0, Math.round((new Date(b.endDate) - new Date(b.date)) / 864e5)) : 0;
+const field = (label, v, full = false) => v ? `<div class="${full ? 'full' : ''}"><small>${label}</small><span>${esc(v)}</span></div>` : '';
+const stub = (label, code) => code ? `<div class="stub"><span>${label} <code>${esc(code)}</code></span><button class="copy" data-copy="${esc(code)}">複製</button></div>` : '';
+const linksRow = b => (b.address || b.phone) ? `<div class="links">
+  ${b.address ? `<a target="_blank" rel="noopener" href="${esc(mapsSearch(b.address))}">${ico('pin')} 開啟地圖</a>` : ''}
+  ${b.phone ? `<a href="tel:${esc(b.phone)}">${ico('phone')} ${esc(b.phone)}</a>` : ''}</div>` : '';
+
+function flightCard(b) {
+  return `
+  <article class="bk" data-id="${b.id}">
+    <div class="bk-top">${esc(b.leg || '航班')} <small>${b.date ? fmtDay(b.date) : ''}</small></div>
+    <div class="route">
+      <div class="end"><b>${esc((b.from || '—').toUpperCase())}</b><small>${esc(b.fromName || '')}</small></div>
+      <div class="mid"><i></i>${b.duration ? `飛行約 ${esc(b.duration)}` : ''}</div>
+      <div class="end r"><b>${esc((b.to || '—').toUpperCase())}</b><small>${esc(b.toName || '')}</small></div>
+    </div>
+    <div class="grid">
+      ${field('航空公司', b.airline)}${field('航班編號', b.flightNo)}
+      ${field('起飛', b.time)}${field('抵達', b.arrTime)}
+      ${field('出發航廈', b.fromTerminal)}${field('抵達航廈', b.toTerminal)}
+      ${field('座位', b.seat)}${field('行李', b.baggage)}
+      ${!b.airline && !b.flightNo ? field('名稱', b.title, true) : ''}
+      ${field('備註', b.note, true)}
+    </div>
+    ${stub('確認碼', b.code)}
+  </article>`;
+}
+
+const md = d => fmtDay(d).split('（')[0];
+const wk = d => '週' + ((fmtDay(d).match(/（(.)）/) || [])[1] || '');
+
+function hotelCard(b) {
+  const n = nightsOf(b);
+  return `
+  <article class="bk" data-id="${b.id}">
+    <div class="bk-top">${esc(b.title)} <small>${n ? `${n} 晚` : ''}</small></div>
+    <div class="hstay">
+      <div class="d"><small>入住</small><b>${b.date ? md(b.date) : '—'}</b><em>${b.date ? wk(b.date) : ''} ${esc(b.time ? b.time + ' 後' : '')}</em></div>
+      <div class="n">${n ? `<span>${n} 晚</span>` : ''}<i></i>${esc(b.room || '')}</div>
+      <div class="d"><small>退房</small><b>${b.endDate ? md(b.endDate) : '—'}</b><em>${b.endDate ? wk(b.endDate) : ''} ${esc(b.outTime ? b.outTime + ' 前' : '')}</em></div>
+    </div>
+    <div class="grid">${field('地址', b.address, true)}${field('付款', b.pay)}${field('備註', b.note, true)}</div>
+    ${linksRow(b)}
+    ${stub('訂房編號', b.code)}
+  </article>`;
+}
+
+function foodCard(b) {
+  return `
+  <article class="bk" data-id="${b.id}">
+    <div class="rest">
+      <div class="when"><small>${b.date ? fmtDay(b.date) : '日期未定'}</small><b>${esc(b.time || '—')}</b></div>
+      <div><h3>${esc(b.title)}</h3><p>${[b.menu, b.people ? `${b.people} 位` : ''].filter(Boolean).map(esc).join('・')}</p></div>
+    </div>
+    ${b.note ? `<p class="bk-note">${esc(b.note)}</p>` : ''}
+    ${linksRow(b)}
+    ${stub('訂位編號', b.code)}
+  </article>`;
+}
+
+function otherCard(b) {
+  const [icon, label] = BOOK_TYPES[b.type] || BOOK_TYPES.other;
+  return `
+  <article class="bk" data-id="${b.id}">
+    <div class="bk-top">${ico(icon)} ${esc(b.title)} <small>${label}${b.date ? ' · ' + fmtDay(b.date) : ''} ${esc(b.time || '')}</small></div>
+    <div class="grid">${field('地址', b.address, true)}${field('備註', b.note, true)}</div>
+    ${linksRow(b)}
+    ${stub('確認碼', b.code)}
+  </article>`;
+}
+
+function bookBanner(tab, list) {
+  const now = today();
+  const next = list.find(b => (b.date || '') >= now) || list[0];
+  if (!list.length) return '';
+  if (tab === 'flight') {
+    const f = list.filter(b => b.type === 'flight');
+    const nf = f.find(b => (b.date || '') >= now) || f[0];
+    return `<div class="banner"><b>${f.length || list.length}</b><span>${f.length ? '張機票' : '筆交通訂位'}${nf ? `・${esc(nf.leg || '下一班')} ${nf.date ? fmtDay(nf.date) : ''} ${esc(nf.time || '')} 起飛` : ''}<br>記得提早 2～3 小時到機場報到</span></div>`;
+  }
+  if (tab === 'hotel') {
+    const nights = list.reduce((a, b) => a + nightsOf(b), 0);
+    return `<div class="banner"><b>${nights || list.length}</b><span>${nights ? '晚住宿' : '筆住宿'}・${list.length} 間飯店<br>${list.slice(0, 2).map(b => `${b.date ? fmtDay(b.date).replace(/（.*/, '') : ''} 入住 ${esc(b.title)}`).join('，')}</span></div>`;
+  }
+  return `<div class="banner"><b>${list.length}</b><span>家餐廳已訂位<br>下一個：${next.date ? fmtDay(next.date) : ''} ${esc(next.time || '')} ${esc(next.title)}</span></div>`;
+}
 
 function renderBookings() {
-  const list = itemsOf('booking').sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || (a.time || '').localeCompare(b.time || ''));
+  const tab = state.bookTab || 'flight';
+  const all = itemsOf('booking').sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || (a.time || '').localeCompare(b.time || ''));
+  const list = all.filter(b => bookTab(b.type) === tab);
+  const flights = list.filter(b => b.type === 'flight' || !BOOK_TYPES[b.type]);
+  const others = tab === 'flight' ? list.filter(b => !flights.includes(b)) : [];
+  const [, icon, label] = BOOK_TABS.find(t => t[0] === tab);
+  const hints = { flight: '確認碼點「複製」就能貼到航空公司 App；打開過一次之後，沒有網路也能看。', hotel: '入住、退房時間和地址都在卡片上，點「開啟地圖」直接導航。', food: '依日期排好，訂位時間、人數和訂位編號一目了然。' };
   $('#view').innerHTML = `
-    <section>
-      <p class="hint">機票、住宿、租車的確認碼和地址都放這裡，打開過一次之後，沒有網路也能看。</p>
-      ${list.length ? '' : '<p class="empty">還沒有訂位資料</p>'}
-      <div class="bookings">${list.map(b => {
-        const [icon, label] = BOOK_TYPES[b.type] || BOOK_TYPES.other;
-        return `
-        <article class="card booking" data-id="${b.id}">
-          <header><span class="b-icon">${ico(icon)}</span><div><small>${label}${b.date ? ' · ' + fmtDay(b.date) : ''}${b.time ? ' ' + esc(b.time) : ''}${b.endDate ? ' → ' + fmtDay(b.endDate) : ''}</small>
-            <strong>${esc(b.title)}</strong></div><button class="icon-btn small" data-edit="${b.id}" aria-label="編輯">${ico('edit')}</button></header>
-          ${b.code ? `<div class="code"><small>確認碼</small><span>${esc(b.code)}</span><button class="link" data-copy="${esc(b.code)}">複製</button></div>` : ''}
-          ${b.address ? `<a class="place" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address)}">${ico('pin')} ${esc(b.address)}</a>` : ''}
-          ${b.phone ? `<a class="place" href="tel:${esc(b.phone)}">${ico('phone')} ${esc(b.phone)}</a>` : ''}
-          ${b.note ? `<p>${esc(b.note)}</p>` : ''}
-        </article>`;
-      }).join('')}</div>
-      <button class="primary fab" id="addBook">＋ 新增訂位</button>
+    <div class="btabs">${BOOK_TABS.map(([k, i, l]) => `<button data-bt="${k}" class="${k === tab ? 'on' : ''}">${ico(i)}${l}</button>`).join('')}</div>
+    ${bookBanner(tab, list)}
+    <section class="bk-sec">
+      <h2>${ico(icon)} ${label}</h2>
+      <p class="sub">${hints[tab]}</p>
+      ${list.length ? '' : `<p class="empty">還沒有${label}資料</p>`}
+      <div class="bookings">
+        ${tab === 'flight' ? flights.map(flightCard).join('') : list.map(tab === 'hotel' ? hotelCard : foodCard).join('')}
+        ${others.length ? `<h3>其他交通 / 票券</h3>${others.map(otherCard).join('')}` : ''}
+      </div>
+      <button class="add" id="addBook">＋ 新增${label}</button>
     </section>`;
-  $('#addBook').onclick = () => editBooking({ kind: 'booking', type: 'flight', title: '', date: info().start, time: '', endDate: '', code: '', address: '', phone: '', note: '', created: Date.now() }, true);
-  document.querySelectorAll('.bookings [data-edit]').forEach(b => b.onclick = () => editBooking(list.find(x => x.id === b.dataset.edit), false));
+  document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { state.bookTab = b.dataset.bt; render(); });
+  $('#addBook').onclick = () => editBooking({ kind: 'booking', type: tab, title: '', date: info().start, time: '', endDate: '', code: '', address: '', phone: '', note: '', leg: list.length ? '回程' : '去程', created: Date.now() }, true);
+  document.querySelectorAll('.bookings .bk').forEach(c => c.onclick = e => {
+    if (e.target.closest('a, button')) return;
+    editBooking(all.find(x => x.id === c.dataset.id), false);
+  });
   document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
-    try { await navigator.clipboard.writeText(b.dataset.copy); toast('已複製確認碼'); } catch { prompt('確認碼：', b.dataset.copy); }
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('已複製'); } catch { prompt('確認碼：', b.dataset.copy); }
   });
 }
 
+const BOOK_FIELDS = {
+  flight: ['leg', 'airline', 'flightNo', 'from', 'fromName', 'to', 'toName', 'date', 'time', 'arrTime', 'duration', 'fromTerminal', 'toTerminal', 'seat', 'baggage', 'code', 'note'],
+  hotel: ['title', 'date', 'time', 'endDate', 'outTime', 'room', 'pay', 'address', 'phone', 'code', 'note'],
+  food: ['title', 'date', 'time', 'people', 'menu', 'address', 'phone', 'code', 'note'],
+  other: ['title', 'date', 'time', 'endDate', 'address', 'phone', 'code', 'note'],
+};
+
+function bookingForm(b) {
+  const v = k => esc(b[k] || '');
+  const inp = (k, label, extra = '') => `<label>${label}<input name="${k}" value="${v(k)}" ${extra} /></label>`;
+  if (b.type === 'flight') return `
+    <div class="grid2">
+      <label>行程<select name="leg">${['去程', '回程', '轉機', '國內線'].map(x => `<option ${x === b.leg ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label>日期<input type="date" name="date" value="${v('date')}" /></label>
+    </div>
+    <div class="grid2">${inp('airline', '航空公司', 'placeholder="星宇航空"')}${inp('flightNo', '航班編號', 'placeholder="JX 832" autocapitalize="characters"')}</div>
+    <div class="grid2">${inp('from', '出發機場代碼', 'placeholder="TPE" maxlength="4" autocapitalize="characters"')}${inp('fromName', '出發地', 'placeholder="台北桃園"')}</div>
+    <div class="grid2">${inp('to', '抵達機場代碼', 'placeholder="NGO" maxlength="4" autocapitalize="characters"')}${inp('toName', '抵達地', 'placeholder="名古屋中部"')}</div>
+    <div class="grid2"><label>起飛時間<input type="time" name="time" value="${v('time')}" /></label><label>抵達時間<input type="time" name="arrTime" value="${v('arrTime')}" /></label></div>
+    ${inp('duration', '飛行時間（可不填）', 'placeholder="3 小時 05 分"')}
+    <div class="grid2">${inp('fromTerminal', '出發航廈', 'placeholder="第 1 航廈"')}${inp('toTerminal', '抵達航廈')}</div>
+    <div class="grid2">${inp('seat', '座位')}${inp('baggage', '行李', 'placeholder="23kg × 2"')}</div>
+    ${inp('code', '確認碼', 'autocapitalize="characters"')}
+    <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
+  if (b.type === 'hotel') return `
+    ${inp('title', '飯店名稱', 'required placeholder="名古屋站前飯店"')}
+    <div class="grid2"><label>入住日<input type="date" name="date" value="${v('date')}" /></label><label>入住時間<input type="time" name="time" value="${v('time')}" /></label></div>
+    <div class="grid2"><label>退房日<input type="date" name="endDate" value="${v('endDate')}" /></label><label>退房時間<input type="time" name="outTime" value="${v('outTime')}" /></label></div>
+    <div class="grid2">${inp('room', '房型', 'placeholder="雙人房・含早餐"')}${inp('pay', '付款', 'placeholder="已付清 / 現場付"')}</div>
+    ${inp('address', '地址')}${inp('phone', '電話', 'type="tel"')}
+    ${inp('code', '訂房編號', 'autocapitalize="characters"')}
+    <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
+  if (b.type === 'food') return `
+    ${inp('title', '餐廳名稱', 'required placeholder="矢場豚排 矢場町本店"')}
+    <div class="grid2"><label>日期<input type="date" name="date" value="${v('date')}" /></label><label>時間<input type="time" name="time" value="${v('time')}" /></label></div>
+    <div class="grid2">${inp('people', '人數', 'inputmode="numeric" placeholder="4"')}${inp('menu', '想吃什麼', 'placeholder="味噌豬排"')}</div>
+    ${inp('address', '地址')}${inp('phone', '電話', 'type="tel"')}
+    ${inp('code', '訂位編號', 'autocapitalize="characters"')}
+    <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
+  return `
+    <label>類型<select name="type">${Object.entries(BOOK_TYPES).map(([k, [, l]]) => `<option value="${k}" ${k === b.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${inp('title', '名稱', 'required')}
+    <div class="grid2"><label>日期<input type="date" name="date" value="${v('date')}" /></label><label>時間<input type="time" name="time" value="${v('time')}" /></label></div>
+    <label>結束日（可不填）<input type="date" name="endDate" value="${v('endDate')}" /></label>
+    ${inp('code', '確認碼')}${inp('address', '地址')}${inp('phone', '電話', 'type="tel"')}
+    <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
+}
+
 function editBooking(b, isNew) {
+  const kind = BOOK_FIELDS[b.type] ? b.type : 'other';
+  const label = (BOOK_TYPES[b.type] || BOOK_TYPES.other)[1];
   openDialog({
-    title: isNew ? '新增訂位' : '編輯訂位',
-    body: `
-      <label>類型<select name="type">${Object.entries(BOOK_TYPES).map(([k, [i, l]]) =>
-        `<option value="${k}" ${k === b.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>名稱<input name="title" required value="${esc(b.title)}" placeholder="例如：長榮 BR198 台北→東京、新宿華盛頓飯店" /></label>
-      <div class="grid2">
-        <label>日期 / 入住<input type="date" name="date" value="${esc(b.date)}" /></label>
-        <label>時間<input type="time" name="time" value="${esc(b.time)}" /></label>
-      </div>
-      <label>結束日 / 退房（可不填）<input type="date" name="endDate" value="${esc(b.endDate)}" /></label>
-      <label>確認碼 / 訂位代號<input name="code" value="${esc(b.code)}" autocapitalize="characters" /></label>
-      <label>地址<input name="address" value="${esc(b.address)}" /></label>
-      <label>電話<input name="phone" type="tel" value="${esc(b.phone)}" /></label>
-      <label>備註（航廈、座位、取車地點…）<textarea name="note" rows="3">${esc(b.note)}</textarea></label>`,
+    title: `${isNew ? '新增' : '編輯'}${label}`,
+    body: bookingForm(b),
     onDelete: isNew ? null : () => safely(store.removeItem(state.id, b.id)),
-    onOk: fd => safely(store.putItem(state.id, {
-      ...b, ...Object.fromEntries(['type', 'title', 'date', 'time', 'endDate', 'code', 'address', 'phone', 'note'].map(k => [k, (fd.get(k) || '').trim()])),
-    })),
+    onOk: fd => {
+      const data = Object.fromEntries([...BOOK_FIELDS[kind], ...(kind === 'other' ? ['type'] : [])].map(k => [k, (fd.get(k) || '').trim()]));
+      if (kind === 'flight') {
+        data.from = data.from.toUpperCase(); data.to = data.to.toUpperCase();
+        data.title = [data.airline, data.flightNo].filter(Boolean).join(' ') || `${data.from}→${data.to}`;
+      }
+      return safely(store.putItem(state.id, { ...b, ...data }));
+    },
   });
 }
 
