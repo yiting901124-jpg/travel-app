@@ -1,5 +1,5 @@
 // 讓網站在沒有網路時也能打開（資料本身由 Firestore 的離線快取提供）
-const CACHE = 'travel-v34';
+const CACHE = 'travel-v35';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'firebase-config.js', 'vendor/firebase.js',
   'manifest.webmanifest', 'icon.svg', 'icons.js', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'airports.json'];
 
@@ -15,7 +15,8 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then(res => {
+    // no-cache：每次都跟伺服器確認有沒有新版，更新後重開就看得到
+    fetch(e.request, { cache: 'no-cache' }).then(res => {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return res;
