@@ -1666,9 +1666,15 @@ function renderBookings() {
         ${tab === 'move' ? moves.map(moveCard).join('') : list.map(tab === 'hotel' ? hotelCard : foodCard).join('')}
         ${others.length ? `<h3>其他票券</h3>${others.map(otherCard).join('')}` : ''}
       </div>
-      <button class="add" id="addBook">＋ 新增${label}</button>
+      <div class="bk-actions">
+        <button class="add" id="addBook">＋ 手動新增${label}</button>
+        <button class="add scan" id="scanBook">${ico('camera')} 掃描截圖自動新增</button>
+      </div>
+      <input type="file" id="scanIn" accept="image/*,application/pdf" multiple hidden />
     </section>`;
   document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { state.bookTab = b.dataset.bt; render(); });
+  $('#scanBook').onclick = () => $('#scanIn').click();
+  $('#scanIn').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) scanBookings(fs); };
   $('#addBook').onclick = () => editBooking({ kind: 'booking', type: tab === 'move' ? 'transport' : tab, mode: 'plane', title: '', date: info().start, time: '', endDate: '', code: '', address: '', phone: '', note: '', leg: tab === 'move' ? (list.length ? '回程' : '去程') : '', created: Date.now() }, true);
   document.querySelectorAll('.bookings .bk').forEach(c => c.onclick = e => {
     if (e.target.closest('a, button')) return;
@@ -1733,6 +1739,120 @@ function bookingForm(b) {
     <label>備註<textarea name="note" rows="2">${v('note')}</textarea></label>`;
 }
 
+// ---------- 機場搜尋：輸入城市、機場名稱或代號，自動帶出三碼代號 ----------
+let airportsPromise;
+const loadAirports = () => (airportsPromise ||= fetch('airports.json').then(r => r.json()).catch(() => { airportsPromise = null; return []; }));
+const norm = t => (t || '').toLowerCase().replace(/[臺]/g, '台').replace(/\s+/g, '');
+function searchAirports(list, q) {
+  const k = norm(q);
+  if (!k) return [];
+  const out = [];
+  for (const a of list) {
+    const [code, name, city, country, zh] = a;
+    const c = code.toLowerCase(), n = norm(name), ci = norm(city), z = norm(zh), co = norm(country);
+    let score = -1;
+    if (c === k) score = 100;
+    else if (z && z.startsWith(k)) score = 90;
+    else if (z && z.includes(k)) score = 80;
+    else if (ci.startsWith(k)) score = 70;
+    else if (c.startsWith(k)) score = 65;
+    else if (n.includes(k) || ci.includes(k)) score = 50;
+    else if (co === k) score = 30;
+    if (score >= 0) out.push([score + (zh ? 5 : 0), a]);
+  }
+  return out.sort((x, y) => y[0] - x[0]).slice(0, 8).map(x => x[1]);
+}
+const airportLabel = a => a[4] || [a[2], a[3]].filter(Boolean).join('・');
+
+function attachAirportSearch(input, nameInput) {
+  const wrap = input.closest('label');
+  const box = document.createElement('div');
+  box.className = 'ap-list'; box.hidden = true;
+  wrap.append(box);
+  let list = [];
+  const isPlane = () => $('#modeSel')?.value === 'plane';
+  const pick = a => {
+    input.value = a[0];
+    if (nameInput && (!nameInput.value || nameInput.dataset.auto)) { nameInput.value = airportLabel(a); nameInput.dataset.auto = '1'; }
+    box.hidden = true; box.innerHTML = '';
+  };
+  input.addEventListener('input', async () => {
+    if (!isPlane()) { box.hidden = true; return; }
+    list = await loadAirports();
+    const found = searchAirports(list, input.value);
+    box.innerHTML = found.map((a, i) => `<button type="button" data-i="${i}"><b>${a[0]}</b><span>${esc(airportLabel(a))}<small>${esc(a[1])}${a[3] && a[4] ? '・' + esc(a[3]) : ''}</small></span></button>`).join('')
+      || (input.value.trim() ? '<p>找不到，試試城市名稱或英文</p>' : '');
+    box.hidden = !box.innerHTML;
+    box.querySelectorAll('button').forEach(b => b.onmousedown = b.ontouchstart = e => { e.preventDefault(); pick(found[+b.dataset.i]); });
+  });
+  input.addEventListener('blur', () => setTimeout(async () => {
+    box.hidden = true; box.innerHTML = '';
+    if (!isPlane()) return;
+    // 打了中文名稱沒有點選：自動換成最相符的代號
+    const v = input.value.trim();
+    if (v && !/^[A-Za-z]{3}$/.test(v)) { const f = searchAirports(await loadAirports(), v)[0]; if (f) pick(f); }
+    else if (/^[A-Za-z]{3}$/.test(v)) { input.value = v.toUpperCase(); const f = (await loadAirports()).find(a => a[0] === input.value); if (f && nameInput && !nameInput.value) nameInput.value = airportLabel(f); }
+  }, 150));
+  if (nameInput) nameInput.addEventListener('input', () => delete nameInput.dataset.auto);
+}
+
+// ---------- 掃描訂位截圖 ----------
+const KIND_TAB = { transport: 'move', hotel: 'hotel', food: 'food' };
+async function scanBookings(picked) {
+  const files = [];
+  try {
+    for (const f of picked) {
+      if (f.type.startsWith('image/')) files.push({ mimeType: 'image/jpeg', data: (await shrink(f, 2000)).split(',')[1] });
+      else if (f.type === 'application/pdf') files.push({ mimeType: 'application/pdf', data: await fileToBase64(f) });
+    }
+  } catch (e) { console.error(e); return toast('讀取檔案失敗：' + e.message); }
+  busyCancelled = false;
+  showBusy('準備中…');
+  let found;
+  try {
+    found = await store.aiBookings({ files, year: info().start.slice(0, 4), onStep: m => { if (!busyCancelled) showBusy(m); } });
+  } catch (e) {
+    hideBusy();
+    if (!busyCancelled) showAiError(e);
+    return;
+  }
+  hideBusy();
+  if (busyCancelled) return;
+  if (!found.length) return toast('沒有在圖片裡找到訂位資料');
+  const airports = found.some(b => b.mode === 'plane') ? await loadAirports() : [];
+  for (const b of found) {
+    if (b.mode === 'plane') for (const [k, n] of [['from', 'fromName'], ['to', 'toName']]) {
+      const a = airports.find(x => x[0] === (b[k] || '').toUpperCase());
+      if (a) { b[k] = a[0]; if (a[4]) b[n] = a[4]; }
+    }
+  }
+  const desc = b => b.kind === 'transport'
+    ? `${(MODES[b.mode] || MODES.other).label} ${[b.airline, b.flightNo].filter(Boolean).join(' ')}｜${b.from || '?'} → ${b.to || '?'}`
+    : b.kind === 'hotel' ? `住宿｜${b.title}${b.endDate ? `（${b.date} ～ ${b.endDate}）` : ''}` : `餐廳｜${b.title}`;
+  openDialog({
+    title: `找到 ${found.length} 筆訂位`,
+    okText: '加入訂位',
+    body: `
+      <p class="hint">取消勾選不要的項目，加入後還可以逐筆修改。</p>
+      <div class="import-list">${found.map((b, i) => `
+        <label class="check"><input type="checkbox" name="pick" value="${i}" checked />
+          <span><b>${esc(b.date || '日期未定')} ${esc(b.time || '')}</b> ${esc(desc(b))}${b.code ? `<small>確認碼 ${esc(b.code)}</small>` : ''}</span></label>`).join('')}</div>`,
+    onOk: async fd => {
+      const picks = fd.getAll('pick').map(Number);
+      for (const i of picks) {
+        const b = found[i];
+        const type = b.kind === 'transport' ? 'transport' : b.kind;
+        const keep = BOOK_FIELDS[type] || BOOK_FIELDS.other;
+        const item = { kind: 'booking', type, created: Date.now() + i };
+        for (const k of keep) item[k] = String(b[k] ?? '').trim();
+        if (type === 'transport') item.title = [item.airline, item.flightNo].filter(Boolean).join(' ') || `${item.from}→${item.to}`;
+        await safely(store.putItem(state.id, item));
+      }
+      if (picks.length) { state.bookTab = KIND_TAB[found[picks[0]].kind] || 'move'; render(); toast(`已加入 ${picks.length} 筆訂位`); }
+    },
+  });
+}
+
 // 依交通工具切換欄位名稱，沒用到的欄位藏起來
 function applyModeLabels() {
   const sel = $('#modeSel');
@@ -1747,7 +1867,7 @@ function applyModeLabels() {
     l.querySelector('span').textContent = text;
   });
   const fromIn = $('#dialogBody [name=from]'), toIn = $('#dialogBody [name=to]');
-  const ph = sel.value === 'plane' ? ['TPE', 'NGO'] : sel.value === 'taxi' ? ['飯店', '名古屋城'] : ['名古屋', '京都'];
+  const ph = sel.value === 'plane' ? ['搜尋城市或機場，例如 台北', '例如 名古屋 或 NGO'] : sel.value === 'taxi' ? ['飯店', '名古屋城'] : ['名古屋', '京都'];
   fromIn.placeholder = ph[0]; toIn.placeholder = ph[1];
 }
 
@@ -1761,14 +1881,19 @@ function editBooking(b, isNew) {
     onOk: fd => {
       const data = Object.fromEntries([...BOOK_FIELDS[kind], ...(kind === 'other' ? ['type'] : [])].map(k => [k, (fd.get(k) || '').trim()]));
       if (kind === 'transport') {
-        if (data.mode === 'plane') { data.from = data.from.toUpperCase(); data.to = data.to.toUpperCase(); }
+        if (data.mode === 'plane') { for (const k of ['from', 'to']) if (/^[a-z]{3}$/i.test(data[k])) data[k] = data[k].toUpperCase(); }
         data.type = 'transport';
         data.title = [data.airline, data.flightNo].filter(Boolean).join(' ') || `${data.from}→${data.to}`;
       }
       return safely(store.putItem(state.id, { ...b, ...data }));
     },
   });
-  if (kind === 'transport') { applyModeLabels(); $('#modeSel').onchange = applyModeLabels; }
+  if (kind === 'transport') {
+    applyModeLabels(); $('#modeSel').onchange = applyModeLabels;
+    attachAirportSearch($('#dialogBody [name=from]'), $('#dialogBody [name=fromName]'));
+    attachAirportSearch($('#dialogBody [name=to]'), $('#dialogBody [name=toName]'));
+    $('#dialogBody [name=from]').autocomplete = $('#dialogBody [name=to]').autocomplete = 'off';
+  }
 }
 
 /* ---------- 旅程回顧 ---------- */

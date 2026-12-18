@@ -445,3 +445,16 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 .player footer button { flex: 1; border-radius: 99px; padding: 12px; border: 1.5px solid rgba(255,255,255,.5); background: transparent; color: #fff; font-weight: 700; display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
 .player footer button.p { background: var(--sun); border-color: var(--sun); color: #3d2e05; }
 .recap-photos video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; background: #000; }
+
+/* 機場搜尋 */
+label:has(> .ap-list) { position: relative; }
+.ap-list { position: absolute; left: 0; right: -60%; top: 100%; z-index: 5; margin-top: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.15); max-height: 260px; overflow-y: auto; }
+.ap-list[hidden] { display: none; }
+.ap-list button { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 12px; border-radius: 0; color: var(--ink); }
+.ap-list button b { font-size: 1.05rem; color: var(--accent); min-width: 42px; }
+.ap-list button span { display: grid; font-size: .9rem; }
+.ap-list button small { color: var(--muted); font-size: .72rem; }
+.ap-list p { margin: 0; padding: 10px 12px; color: var(--muted); font-size: .85rem; }
+.grid2 > label:nth-child(2) .ap-list { left: -60%; right: 0; }
+.bk-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bk-sec .add.scan { background: var(--sun-soft); border-color: var(--sun); color: var(--ink); display: inline-flex; gap: 6px; justify-content: center; align-items: center; }

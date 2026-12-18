@@ -169,6 +169,64 @@ async function checkAppCheck(onStep) {
   if (res.error) throw new Error('App Check 驗證失敗：' + (res.error.code || res.error.message));
 }
 
+// ---------- 掃描訂位截圖：機票、車票、住宿、餐廳確認信 ----------
+const S = d => Schema.string({ description: d });
+const bookingsSchema = Schema.object({
+  properties: {
+    bookings: Schema.array({
+      items: Schema.object({
+        properties: {
+          kind: Schema.enumString({ enum: ['transport', 'hotel', 'food'], description: '交通、住宿或餐廳' }),
+          mode: Schema.enumString({ enum: ['plane', 'hsr', 'train', 'bus', 'taxi', 'rental', 'ferry', 'other'], description: '交通工具；不是交通就填 other' }),
+          leg: S('去程、回程、轉乘、當地移動其中之一；不是交通或看不出來就留空字串'),
+          airline: S('航空公司 / 鐵路公司 / 客運公司 / 車行 / 租車公司'),
+          flightNo: S('航班編號、車次或班次，例如 JX 832、のぞみ 21 號'),
+          from: S('出發地：飛機填三碼 IATA 機場代號（例如 TPE），其他交通填站名或地點'),
+          fromName: S('出發地的中文名稱，例如 台北桃園'),
+          to: S('抵達地：飛機填三碼 IATA 機場代號，其他交通填站名或地點'),
+          toName: S('抵達地的中文名稱'),
+          date: S('日期 YYYY-MM-DD；住宿為入住日'),
+          time: S('出發時間或訂位時間或入住時間，24 小時制 HH:MM'),
+          arrTime: S('抵達時間 HH:MM'),
+          duration: S('飛行或車程時間，例如「3 小時 05 分」'),
+          fromTerminal: S('出發航廈或月台'),
+          toTerminal: S('抵達航廈'),
+          seat: S('座位、車廂'),
+          baggage: S('託運行李額度'),
+          fare: S('費用（含幣別）'),
+          title: S('住宿或餐廳名稱；交通可留空字串'),
+          endDate: S('退房日 YYYY-MM-DD'),
+          outTime: S('退房時間 HH:MM'),
+          room: S('房型、含不含早餐'),
+          pay: S('付款狀態，例如已付清、現場付'),
+          people: S('人數（數字）'),
+          menu: S('餐點或套餐'),
+          address: S('地址'),
+          phone: S('電話'),
+          code: S('確認碼、訂位代號、訂房編號'),
+          note: S('其他重要資訊，例如乘客姓名、取消期限；沒有就留空字串'),
+        },
+      }),
+    }),
+  },
+});
+
+export async function aiBookings({ files, text = '', year, onStep = () => {} }) {
+  await checkAppCheck(onStep);
+  onStep('AI 正在讀取訂位資料，大約需要 10～30 秒…');
+  const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() });
+  const prompt = `你是旅遊訂位整理助手。請從使用者提供的截圖、電子機票、車票或確認信中，找出所有訂位。
+- 每一段航班或車程都是一筆（來回機票就是兩筆：去程、回程）；每間住宿、每間餐廳各一筆。
+- 只填資料裡真的有的內容，不確定的欄位留空字串，不要編造。
+- 年份看不出來時用 ${year}。
+- 文字用繁體中文；人名、店名、站名可保留原文。`;
+  const parts = [prompt];
+  if (text) parts.push('使用者貼上的內容：\n' + text);
+  for (const f of files) parts.push({ type: 'inlineData', inlineData: { mimeType: f.mimeType, data: f.data } });
+  const data = await generateJSON(ai, parts, bookingsSchema);
+  return (data.bookings || []).filter(b => b.kind);
+}
+
 // ---------- 估算景點之間的交通 ----------
 const legsSchema = Schema.object({
   properties: {
