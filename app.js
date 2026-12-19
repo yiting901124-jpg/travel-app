@@ -72,7 +72,7 @@ const local = {
     return Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('me:')).map(k => [k.slice(3), localStorage.getItem(k)]));
   },
   clear() {
-    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips' || k === 'avatar').forEach(k => localStorage.removeItem(k));
+    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips' || k === 'avatar' || k === 'avatarSmall').forEach(k => localStorage.removeItem(k));
   },
 };
 
@@ -88,7 +88,7 @@ function syncProfile() {
 async function pullProfile(given) {
   const prof = given || await store.loadProfile();
   if (!prof) return;
-  if (prof.avatar !== undefined) { if (prof.avatar) localStorage.setItem('avatar', prof.avatar); else localStorage.removeItem('avatar'); }
+  if (prof.avatar !== undefined && prof.avatar !== myAvatar()) { localStorage.removeItem('avatarSmall'); if (prof.avatar) localStorage.setItem('avatar', prof.avatar); else localStorage.removeItem('avatar'); }
   const trash = [...local.trash(), ...(prof.trash || []).filter(t => !local.trash().some(m => m.id === t.id) && !local.trips().some(m => m.id === t.id))];
   localStorage.setItem('tripTrash', JSON.stringify(trash));
   const mine = local.trips();
@@ -255,8 +255,33 @@ function renderDrawer() {
 }
 async function saveAvatar(dataUrl) {
   if (dataUrl) localStorage.setItem('avatar', dataUrl); else localStorage.removeItem('avatar');
+  localStorage.removeItem('avatarSmall');
   renderDrawer();
   await store.saveProfile({ avatar: dataUrl });
+  // 換頭貼後，每一趟旅程裡的頭貼也跟著換（旅伴在留言、記帳看到的）
+  const small = await smallAvatar();
+  await Promise.all(local.trips().filter(t => local.me(t.id)).map(t =>
+    store.updateTrip(t.id, { [`avatars.${whoKey(local.me(t.id))}`]: small }).catch(e => console.warn('avatar sync', e))));
+}
+// 旅程裡用的小頭貼（96px，給旅伴看的，不讓旅程資料變太大）
+async function smallAvatar() {
+  const big = myAvatar(); if (!big) return '';
+  const cached = localStorage.getItem('avatarSmall'); if (cached) return cached;
+  const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = big; });
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  c.getContext('2d').drawImage(img, 0, 0, 96, 96);
+  const out = c.toDataURL('image/jpeg', 0.8);
+  try { localStorage.setItem('avatarSmall', out); } catch {}
+  return out;
+}
+// 打開旅程時：旅程裡我的頭貼跟帳號不一樣就更新（例如在別台手機換過）
+async function syncTripAvatar(id) {
+  const name = local.me(id); if (!name || state.readonly) return;
+  const small = await smallAvatar().catch(() => '');
+  const k = whoKey(name);
+  if ((state.data?.info?.avatars?.[k] || '') === small) return;
+  if (!small && !state.data?.info?.avatars?.[k]) return;
+  await store.updateTrip(id, { [`avatars.${k}`]: small }).catch(e => console.warn('avatar sync', e));
 }
 // 裁成正方形、縮成 256px，存進帳號資料（很小，免費方案也沒問題）
 async function squareAvatar(file) {
@@ -532,6 +557,7 @@ async function openTrip(id, readonly = false) {
         Object.assign(state, { tab: 'diary', diaryView: 'today', diaryScope: pendingOpen.scope });
       }
       pendingOpen = null;
+      syncTripAvatar(id);
     }
     scheduleRender();
     if (!readonly && !data.info.members.includes(me())) askWhoAmI();
@@ -555,7 +581,7 @@ function askWhoAmI() {
     onOk: async fd => {
       const name = (fd.get('newName') || '').trim() || fd.get('pick');
       if (!name) return askWhoAmI();
-      local.setMe(state.id, name);
+      local.setMe(state.id, name); syncTripAvatar(state.id);
       if (!members.includes(name)) await safely(store.addMember(state.id, name));
       scheduleRender();
     },
@@ -895,9 +921,12 @@ const commentWhere = c => {
   return '';
 };
 const stamp = ms => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${nowTime(d)}`; };
-const avatar = name => {
+// 旅伴頭貼：有上傳照片（存在旅程的 avatars.<whoKey>）就用照片，不然是名字第一個字
+const avatar = (name, cls = '') => {
   const i = Math.max(0, info().members.indexOf(name));
-  return `<span class="av av${i % 4}">${esc([...(name || '?')][0])}</span>`;
+  const pic = info().avatars?.[whoKey(name)];
+  return pic ? `<span class="av ${cls}"><img src="${esc(pic)}" alt="" /></span>`
+    : `<span class="av av${i % 4} ${cls}">${esc([...(name || '?')][0])}</span>`;
 };
 
 // 行程卡、照片縮圖下方的小小一列：表情數＋留言數
@@ -1189,7 +1218,7 @@ function renderMoney() {
       <div class="card members">
         <div class="members-head"><strong>旅伴 ${t.members.length} 人</strong>
           <button class="link" id="inviteBtn">傳邀請連結</button></div>
-        <div class="chips">${t.members.map(m => `<span class="chip">${esc(m)}${m === me() ? '（我）' : ''}</span>`).join('')}
+        <div class="chips">${t.members.map(m => `<span class="chip has-av">${avatar(m, 'xs')}${esc(m)}${m === me() ? '（我）' : ''}</span>`).join('')}
           <button class="chip add" id="addMemberBtn">＋ 新增旅伴</button></div>
         ${t.members.length < 2 ? '<p class="hint">先新增旅伴，記帳時才能選擇誰一起分攤。旅伴也可以打開邀請連結自己加入。</p>' : ''}
       </div>
@@ -1204,12 +1233,12 @@ function renderMoney() {
 
       <h3>每人收支</h3>
       <ul class="balances">${t.members.map(m => `
-        <li><span>${esc(m)}${m === me() ? '（我）' : ''}</span><span class="${bal[m] >= 0 ? 'pos' : 'neg'}">${bal[m] >= 0 ? '+' : '−'}${money(Math.abs(bal[m]), '')}</span></li>`).join('')}
+        <li><span class="bal-who">${avatar(m, 'sm')}${esc(m)}${m === me() ? '（我）' : ''}</span><span class="${bal[m] >= 0 ? 'pos' : 'neg'}">${bal[m] >= 0 ? '+' : '−'}${money(Math.abs(bal[m]), '')}</span></li>`).join('')}
       </ul>
 
       <h3>怎麼結清</h3>
       ${transfers.length ? `<ul class="transfers">${transfers.map(x =>
-        `<li><b>${esc(x.from)}</b> 付給 <b>${esc(x.to)}</b> <span>${money(x.amount, t.currency)}</span></li>`).join('')}</ul>`
+        `<li>${avatar(x.from, 'sm')}<b>${esc(x.from)}</b> 付給 ${avatar(x.to, 'sm')}<b>${esc(x.to)}</b> <span>${money(x.amount, t.currency)}</span></li>`).join('')}</ul>`
         : '<p class="empty small">目前大家都打平了 ' + ico('party') + '</p>'}
 
       <h3>明細</h3>
@@ -1218,7 +1247,7 @@ function renderMoney() {
         <li data-id="${e.id}">
           <span class="badge cat-${CATS.indexOf(e.category)}">${esc(e.category)}</span>
           <div><strong>${esc(e.title)}</strong>
-            <small>${fmtDay(e.date)} · ${esc(e.payer)} 先付 · ${e.split.length === t.members.length ? '全員分' : esc(e.split.join('、')) + ' 分'}</small></div>
+            <small>${fmtDay(e.date)} · ${avatar(e.payer, 'xs')}${esc(e.payer)} 先付 · ${e.split.length === t.members.length ? '全員分' : esc(e.split.join('、')) + ' 分'}</small></div>
           <span class="amt">${e.currency && e.currency !== baseCur()
             ? `${money(e.amount, e.currency)}<small>≈ ${money(inBase(e), baseCur())}</small>`
             : money(e.amount, '')}</span>
