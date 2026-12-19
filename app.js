@@ -439,6 +439,7 @@ function render() {
   const y = window.scrollY;
   ({ plan: renderPlan, money: renderMoney, pack: renderPack, book: renderBookings, diary: renderDiary, recap: renderRecap })[state.tab]();
   window.scrollTo(0, y);
+  refreshThread();
 }
 
 function dayStrip() {
@@ -521,10 +522,10 @@ function showTripTrash() {
 }
 
 /* 旅程內的垃圾桶：刪掉的行程、記帳、清單、訂位、片段 */
-const TRASH_KIND = { plan: '行程', expense: '記帳', pack: '準備清單', booking: '訂位' };
+const TRASH_KIND = { plan: '行程', expense: '記帳', pack: '準備清單', booking: '訂位', poll: '投票' };
 function showItemTrash() {
   const items = (state.data.trashItems || []).map(x => ({ src: 'item', id: x.id, at: x.deleted, kind: TRASH_KIND[x.kind] || '項目',
-    name: x.title || x.name || x.flightNo || [x.from, x.to].filter(Boolean).join(' → ') || '（未命名）', sub: [x.day || x.date, x.amount ? money(x.amount, x.currency || '') : ''].filter(Boolean).join('・') }));
+    name: x.title || x.name || x.question || x.flightNo || [x.from, x.to].filter(Boolean).join(' → ') || '（未命名）', sub: [x.day || x.date, x.amount ? money(x.amount, x.currency || '') : ''].filter(Boolean).join('・') }));
   const photos = (state.data.trashPhotos || []).map(x => ({ src: 'photo', id: x.id, at: x.deleted, kind: x.type === 'video' ? '影片' : '照片',
     name: x.caption || (x.type === 'video' ? '影片片段' : '照片'), sub: [x.day, x.by].filter(Boolean).join('・'), thumb: x.type === 'video' ? x.poster : x.src }));
   const all = [...items, ...photos].sort((a, b) => b.at - a.at);
@@ -621,6 +622,7 @@ function renderPlan() {
     .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
   const mapMode = state.planView === 'map';
   const stops = items.filter(x => x.place);
+  const polls = itemsOf('poll').filter(p => p.day === state.day);
   $('#view').innerHTML = `
     ${dayStrip()}
     <section>
@@ -640,6 +642,7 @@ function renderPlan() {
             <a class="btn" target="_blank" rel="noopener" href="${esc(gmapOpen(cur))}">開啟「${esc(cur.title)}」</a>
           </div>`;
       })() : ''}
+      ${!mapMode && polls.length ? `<div class="polls">${polls.map(pollCard).join('')}</div>` : ''}
       ${items.length ? '' : '<p class="empty">這天還沒有行程</p>'}
       <ol class="timeline ${mapMode ? 'numbered' : ''}">
         ${items.map(it => `
@@ -650,6 +653,7 @@ function renderPlan() {
               <strong>${esc(it.title)}</strong>${it.stay ? `<small class="stay">停留 ${fmtMin(it.stay)}</small>` : ''}
               ${it.place ? `<a class="place" target="_blank" rel="noopener" href="${esc(gmapOpen(it))}">${ico('pin')} ${esc(it.place)}${isUrl(it.mapUrl) ? ' ' + ico('link') : ''}</a>` : ''}
               ${it.note ? `<p>${esc(it.note)}</p>` : ''}
+              ${mapMode ? '' : socialRow('plan', it.id, it.day)}
             </div>
           </li>
           ${it.leg && it.place && items.slice(items.indexOf(it) + 1).find(x => x.place) ? `
@@ -657,11 +661,17 @@ function renderPlan() {
       </ol>
       <div class="plan-actions">
         <button class="primary" id="addPlan">＋ 新增行程</button>
+        <button class="tool" id="newPoll" title="發起投票">${ico('vote')}<span>投票</span></button>
         ${items.filter(x => x.place).length ? `<button class="tool" id="schedule" title="排時間＋交通">${ico('clock')}<span>排時間</span></button>` : ''}
         <button class="tool" id="importPlan" title="從檔案 / 圖片匯入">${ico('sparkle')}<span>匯入</span></button>
         <button class="tool" id="exportMyMaps" title="存到 Google 我的地圖">${ico('map')}<span>我的地圖</span></button>
       </div>
+      ${mapMode ? '' : dayWall(state.day)}
     </section>`;
+  bindPolls($('#view'));
+  bindSocialRows($('#view'));
+  bindDayWall(state.day);
+  $('#newPoll').onclick = newPollDialog;
   bindDayStrip();
   document.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { state.planView = b.dataset.pv; render(); });
   $('#importPlan').onclick = importPlanDialog;
@@ -700,6 +710,270 @@ function editPlan(item, isNew) {
         mapUrl: (fd.get('mapUrl') || '').trim(), note: fd.get('note').trim(),
       }));
     },
+  });
+}
+
+/* ---------- 旅伴留言牆：在行程、照片、每一天下面按表情、留言 ---------- */
+const REACTS = ['❤️', '😂', '😍', '👍', '🤤', '😮'];
+// 每個人只改自己那一格（reacts.<key>、votes.<key>），旅伴同時按也不會互相蓋掉
+const whoKey = name => 'm' + Array.from(new TextEncoder().encode(name || '?'), b => b.toString(16).padStart(2, '0')).join('');
+const targetOf = (on, id, day) => on === 'plan' ? state.data.items.find(x => x.id === id)
+  : on === 'photo' ? state.data.photos.find(x => x.id === id) : state.data.diary[day];
+function reactCounts(obj) {
+  const out = {};
+  for (const r of Object.values(obj?.reacts || {})) for (const e of (r && r.e) || []) (out[e] ||= []).push(r.who);
+  return REACTS.filter(e => out[e]).map(e => [e, out[e]]);
+}
+const myReacts = obj => obj?.reacts?.[whoKey(me())]?.e || [];
+const commentsOf = (on, id) => itemsOf('comment').filter(c => c.on === on && (c.target || '') === (id || ''));
+const commentsOfDay = day => itemsOf('comment').filter(c => c.day === day);
+
+function toggleReact(on, id, day, emoji) {
+  const obj = targetOf(on, id, day);
+  const mine = myReacts(obj);
+  const val = { who: me(), e: mine.includes(emoji) ? mine.filter(x => x !== emoji) : [...mine, emoji] };
+  const k = whoKey(me());
+  if (on === 'plan') return safely(store.patchItem(state.id, id, { [`reacts.${k}`]: val }));
+  if (on === 'photo') return safely(store.patchPhoto(state.id, id, { [`reacts.${k}`]: val }));
+  return safely(store.setDiary(state.id, day, { reacts: { [k]: val } }));
+}
+function addComment(on, id, day, text) {
+  text = text.trim();
+  if (!text) return;
+  return safely(store.putItem(state.id, { kind: 'comment', on, target: id || '', day, who: me(), text, created: Date.now() }));
+}
+const commentWhere = c => {
+  if (c.on === 'plan') { const it = state.data.items.find(x => x.id === c.target); return it ? `在「${it.title}」` : ''; }
+  if (c.on === 'photo') { const p = state.data.photos.find(x => x.id === c.target); return p ? `在照片${p.caption ? `「${p.caption}」` : ''}` : ''; }
+  return '';
+};
+const stamp = ms => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${nowTime(d)}`; };
+const avatar = name => {
+  const i = Math.max(0, info().members.indexOf(name));
+  return `<span class="av av${i % 4}">${esc([...(name || '?')][0])}</span>`;
+};
+
+// 行程卡、照片縮圖下方的小小一列：表情數＋留言數
+function socialRow(on, id, day) {
+  const counts = reactCounts(targetOf(on, id, day));
+  const n = commentsOf(on, id).length;
+  const mine = myReacts(targetOf(on, id, day));
+  return `<div class="social ${counts.length || n ? '' : 'quiet'}" data-thread="${on}|${id || ''}|${day || ''}">
+    ${counts.map(([e, ws]) => `<span class="rx ${mine.includes(e) ? 'mine' : ''}">${e}<b>${ws.length}</b></span>`).join('')}
+    <span class="rx talk">${ico('chat')}${n ? `<b>${n}</b>` : (counts.length ? '' : '<b>留言</b>')}</span>
+  </div>`;
+}
+
+function commentList(list, { where = false } = {}) {
+  if (!list.length) return '<p class="hint c-empty">還沒有人留言，當第一個吧！</p>';
+  return `<ul class="comments">${list.map(c => `
+    <li>${avatar(c.who)}<div><p class="c-meta"><strong>${esc(c.who)}</strong>${where && commentWhere(c) ? `<em>${esc(commentWhere(c))}</em>` : ''}<small>${stamp(c.created)}</small></p>
+      <p class="c-text">${esc(c.text)}</p></div>
+      ${!state.readonly && c.who === me() ? `<button type="button" class="c-del" data-cdel="${c.id}" aria-label="刪除留言">×</button>` : ''}</li>`).join('')}</ul>`;
+}
+
+// 表情列：點一下加、再點一下取消
+function reactBar(on, id, day) {
+  const obj = targetOf(on, id, day);
+  const counts = Object.fromEntries(reactCounts(obj));
+  const mine = myReacts(obj);
+  const who = reactCounts(obj).map(([e, ws]) => `${e} ${ws.map(esc).join('、')}`).join('　');
+  return `<div class="rx-bar">${REACTS.map(e => `<button type="button" class="rx-pick ${mine.includes(e) ? 'mine' : ''}" data-rx="${e}">${e}${counts[e] ? `<b>${counts[e].length}</b>` : ''}</button>`).join('')}</div>
+    ${who ? `<p class="rx-who">${who}</p>` : ''}`;
+}
+
+function bindSocial(root, on, id, day) {
+  root.querySelectorAll('[data-rx]').forEach(b => b.onclick = () => toggleReact(on, id, day, b.dataset.rx));
+  // 自己的留言才能刪：按 × 變成「刪除？」，再按一次才刪
+  root.querySelectorAll('[data-cdel]').forEach(b => b.onclick = () => {
+    if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '刪除？'; setTimeout(() => { b.classList.remove('arm'); b.textContent = '×'; }, 3000); return; }
+    b.disabled = true; safely(store.purgeItem(state.id, b.dataset.cdel));
+  });
+}
+function bindCommentInput(root, on, id, day) {
+  const input = root.querySelector('.c-input input');
+  const send = async () => { const v = input.value; if (!v.trim()) return; input.value = ''; await addComment(on, id, day, v); };
+  root.querySelector('.c-input button').onclick = send;
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } };
+}
+const commentInput = (ph = '說點什麼…') => `<div class="c-input">${avatar(me())}<input maxlength="200" placeholder="${ph}" enterkeyhint="send" /><button type="button" class="primary">送出</button></div>`;
+
+// 對話框裡的留言區（行程、照片共用）；旅伴留言時即時更新
+let liveThread = null;
+const threadInner = (on, id, day) => `${reactBar(on, id, day)}${commentList(commentsOf(on, id))}`;
+function threadBlock(on, id, day) {
+  liveThread = { on, id, day };
+  return `<div class="thread"><div id="threadLive">${threadInner(on, id, day)}</div>${commentInput()}</div>`;
+}
+function bindThread() {
+  const box = $('#dialogBody .thread');
+  if (!box || !liveThread) return;
+  const { on, id, day } = liveThread;
+  bindSocial(box, on, id, day);
+  bindCommentInput(box, on, id, day);
+}
+function refreshThread() {
+  const live = $('#threadLive');
+  if (!live || !liveThread || !$('#dialog').open) return;
+  const { on, id, day } = liveThread;
+  live.innerHTML = threadInner(on, id, day);
+  bindSocial(live, on, id, day);
+}
+function threadDialog(on, id, day) {
+  const obj = targetOf(on, id, day);
+  if (on === 'photo') return clipDialog(obj);
+  openDialog({ title: on === 'plan' ? `${obj?.time ? obj.time + '・' : ''}${obj?.title || ''}` : fmtDay(day), body: threadBlock(on, id, day), okText: '完成' });
+  $('#dialogCancel').hidden = true;
+  bindThread();
+}
+function bindSocialRows(root = document) {
+  root.querySelectorAll('[data-thread]').forEach(el => el.onclick = e => {
+    e.stopPropagation();
+    const [on, id, day] = el.dataset.thread.split('|');
+    if (state.readonly) return;
+    threadDialog(on, id, day);
+  });
+}
+
+// 每天行程最下面的「旅伴留言牆」：當天所有留言（含行程、照片下的）都在這裡
+function dayWall(day) {
+  const list = commentsOfDay(day);
+  return `<div class="wall card" id="wall">
+    <div class="wall-head">${ico('chat')}<strong>旅伴留言牆</strong><small>${list.length ? `${list.length} 則留言` : '今天過得如何？'}</small></div>
+    ${reactBar('day', '', day)}
+    ${commentList(list, { where: true })}
+    ${state.readonly ? '' : commentInput('留言給旅伴…')}
+  </div>`;
+}
+function bindDayWall(day) {
+  const w = $('#wall');
+  if (!w) return;
+  bindSocial(w, 'day', '', day);
+  if (!state.readonly) bindCommentInput(w, 'day', '', day);
+}
+
+/* ---------- 投票：午餐吃哪家、下一站去哪，結果直接加進行程 ---------- */
+const POLL_IDEAS = ['午餐吃哪家？', '晚餐吃哪家？', '下一站去哪？', '幾點出門？'];
+function pollStats(p) {
+  const votes = Object.values(p.votes || {}).filter(v => v && v.opt);
+  const by = Object.fromEntries((p.options || []).map(o => [o.id, votes.filter(v => v.opt === o.id).map(v => v.who)]));
+  const max = Math.max(0, ...Object.values(by).map(w => w.length));
+  const sorted = [...(p.options || [])].sort((a, b) => by[b.id].length - by[a.id].length);
+  return { votes, by, max, sorted, voters: votes.map(v => v.who) };
+}
+function pollCard(p) {
+  const { votes, by, max, voters } = pollStats(p);
+  const myOpt = p.votes?.[whoKey(me())]?.opt || '';
+  const waiting = info().members.filter(m => !voters.includes(m));
+  const won = (p.options || []).find(o => o.id === p.closed);
+  const ro = state.readonly || !!p.closed;
+  return `<div class="poll card" data-poll="${p.id}">
+    <div class="poll-head"><span class="poll-tag">${ico('vote')} 投票</span><strong>${esc(p.question)}</strong>
+      ${state.readonly ? '' : `<button type="button" class="icon-btn small" data-poll-edit aria-label="編輯投票">${ico('edit')}</button>`}</div>
+    <ul class="poll-opts">${(p.options || []).map(o => {
+      const ws = by[o.id];
+      const pct = votes.length ? Math.round(ws.length / votes.length * 100) : 0;
+      return `<li><button type="button" class="poll-opt ${o.id === myOpt ? 'mine' : ''} ${o.id === p.closed ? 'won' : ''} ${ws.length && ws.length === max ? 'top' : ''}" data-opt="${o.id}" ${ro ? 'disabled' : ''}>
+        <span class="bar" style="width:${pct}%"></span>
+        <span class="lbl">${o.id === myOpt ? '<i class="tick">✓</i>' : ''}${esc(o.title)}</span>
+        <span class="n">${ws.length} 票</span></button>
+        ${ws.length ? `<small class="voters">${ws.map(esc).join('、')}</small>` : ''}</li>`;
+    }).join('')}</ul>
+    ${won ? `<p class="poll-done">${ico('calendar')} 已把「${esc(won.title)}」加進行程</p>` : `
+      <p class="poll-foot">${esc(p.by)} 發起・${votes.length} 人投了${waiting.length && votes.length ? `・還沒投：${waiting.map(esc).join('、')}` : ''}</p>
+      ${state.readonly ? '' : `<div class="poll-actions">
+        <button type="button" class="chip add" data-poll-add>＋ 加選項</button>
+        ${votes.length ? `<button type="button" class="primary" data-poll-plan>${ico('calendar')} 加進行程</button>` : ''}
+      </div>`}`}
+  </div>`;
+}
+function bindPolls(root) {
+  root.querySelectorAll('[data-poll]').forEach(card => {
+    const p = () => state.data.items.find(x => x.id === card.dataset.poll);
+    card.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+      const k = whoKey(me());
+      const cur = p().votes?.[k]?.opt;
+      safely(store.patchItem(state.id, p().id, { [`votes.${k}`]: { who: me(), opt: cur === b.dataset.opt ? '' : b.dataset.opt } }));
+    });
+    const on = (sel, fn) => { const el = card.querySelector(sel); if (el) el.onclick = () => fn(p()); };
+    on('[data-poll-add]', addPollOptionDialog);
+    on('[data-poll-plan]', pollToPlanDialog);
+    on('[data-poll-edit]', editPollDialog);
+  });
+}
+
+function newPollDialog() {
+  const t = info();
+  openDialog({
+    title: '發起投票',
+    body: `
+      <label>要投什麼？<input name="question" required maxlength="40" placeholder="例如：午餐吃哪家？" /></label>
+      <div class="chips idea-chips">${POLL_IDEAS.map(q => `<button type="button" class="chip" data-idea="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <fieldset class="opt-fields"><legend>選項</legend>
+        ${[1, 2, 3].map(n => `<input name="opt" maxlength="40" placeholder="選項 ${n}${n === 1 ? '，例如：一蘭拉麵' : ''}" />`).join('')}
+      </fieldset>
+      <button type="button" class="chip add" id="moreOpt">＋ 再加一個選項</button>
+      <label>哪一天<select name="day">${dateList(t.start, t.end).map(d => `<option value="${d}" ${d === state.day ? 'selected' : ''}>${fmtDay(d)}</option>`).join('')}</select></label>
+      <p class="hint">投完票按「加進行程」，選項會直接變成那天的行程，並用名稱在 Google 地圖搜尋地點。</p>`,
+    okText: '發起',
+    onOk: async fd => {
+      const options = fd.getAll('opt').map(s => s.trim()).filter(Boolean).map(title => ({ id: store.newId().slice(0, 8), title }));
+      const question = (fd.get('question') || '').trim();
+      if (!question || options.length < 2) { toast('至少要有題目和兩個選項'); return; }
+      state.day = fd.get('day');
+      await safely(store.putItem(state.id, { kind: 'poll', day: state.day, question, options, votes: {}, by: me(), closed: '', created: Date.now() }));
+      toast('已發起投票，旅伴打開就能投');
+    },
+  });
+  document.querySelectorAll('[data-idea]').forEach(b => b.onclick = () => { $('#dialogBody [name=question]').value = b.dataset.idea; });
+  $('#moreOpt').onclick = () => {
+    const fs = $('#dialogBody .opt-fields');
+    const n = fs.querySelectorAll('input').length + 1;
+    if (n > 8) return;
+    fs.insertAdjacentHTML('beforeend', `<input name="opt" maxlength="40" placeholder="選項 ${n}" />`);
+    fs.lastElementChild.focus();
+  };
+}
+function addPollOptionDialog(p) {
+  openDialog({
+    title: `加選項：${p.question}`,
+    body: '<label>選項<input name="title" required maxlength="40" /></label>',
+    okText: '加入',
+    onOk: fd => { const title = (fd.get('title') || '').trim(); if (title) return safely(store.addPollOption(state.id, p.id, { id: store.newId().slice(0, 8), title })); },
+  });
+}
+function pollToPlanDialog(p) {
+  const t = info();
+  const { by, sorted } = pollStats(p);
+  openDialog({
+    title: '把投票結果加進行程',
+    body: `
+      <p class="hint">${esc(p.question)}</p>
+      <div class="pick-list">${sorted.map((o, i) => `<label class="pick"><input type="radio" name="opt" value="${o.id}" ${i === 0 ? 'checked' : ''} /><span>${esc(o.title)}</span><small>${by[o.id].length} 票</small></label>`).join('')}</div>
+      <div class="grid2">
+        <label>時間<input type="time" name="time" /></label>
+        <label>日期<select name="day">${dateList(t.start, t.end).map(d => `<option value="${d}" ${d === p.day ? 'selected' : ''}>${fmtDay(d)}</option>`).join('')}</select></label>
+      </div>`,
+    okText: '加進行程',
+    onOk: async fd => {
+      const o = p.options.find(x => x.id === fd.get('opt'));
+      if (!o) return;
+      state.day = fd.get('day');
+      await safely(store.putItem(state.id, { kind: 'plan', created: Date.now(), day: state.day, time: fd.get('time') || '', title: o.title, place: o.title, note: `投票決定：${p.question}（${by[o.id].length} 票）`, mapUrl: '' }));
+      await safely(store.patchItem(state.id, p.id, { closed: o.id }));
+      toast(`已把「${o.title}」加進行程`);
+    },
+  });
+}
+function editPollDialog(p) {
+  openDialog({
+    title: '編輯投票',
+    body: `
+      <label>題目<input name="question" required maxlength="40" value="${esc(p.question)}" /></label>
+      ${p.closed ? '<label class="pick"><input type="checkbox" name="reopen" /><span>重新開放投票</span></label>' : ''}
+      <p class="hint">刪除的投票會先放進「這趟旅程的垃圾桶」，可以還原。</p>`,
+    onDelete: () => safely(store.removeItem(state.id, p.id)),
+    onOk: fd => safely(store.patchItem(state.id, p.id, { question: (fd.get('question') || '').trim() || p.question, ...(fd.get('reopen') ? { closed: '' } : {}) })),
   });
 }
 
@@ -1029,7 +1303,14 @@ function clipThumb(c, { cap = true } = {}) {
     : `<img src="${c.src}" alt="" loading="lazy" />`;
   return `<div class="clip" data-clip="${c.id}">${media}
     <span class="t">${esc(clipTime(c))}</span>${c.type === 'video' ? `<span class="vid">${CLIP_SECONDS} 秒</span>` : ''}
-    ${cap && c.caption ? `<span class="cap">${esc(c.caption)}</span>` : ''}</div>`;
+    ${cap && c.caption ? `<span class="cap">${esc(c.caption)}</span>` : ''}${c.private ? '' : clipBadge(c)}</div>`;
+}
+
+function clipBadge(c) {
+  const r = reactCounts(c).reduce((s, [, ws]) => s + ws.length, 0);
+  const n = commentsOf('photo', c.id).length;
+  if (!r && !n) return '';
+  return `<span class="soc">${r ? `❤️${r}` : ''}${r && n ? ' ' : ''}${n ? `💬${n}` : ''}</span>`;
 }
 
 // 依小時分組；每組最多 4 格，給回顧播放用
@@ -1339,10 +1620,12 @@ function clipDialog(c) {
     body: `
       <div class="cap-preview big">${c.type === 'video' ? `<video src="${c.src}" autoplay loop playsinline controls></video>` : `<img src="${c.src}" alt="" />`}</div>
       <label>說明<input name="caption" maxlength="40" value="${esc(c.caption || '')}" /></label>
-      <label>時間<input type="time" name="time" value="${esc(clipTime(c))}" /></label>`,
+      <label>時間<input type="time" name="time" value="${esc(clipTime(c))}" /></label>
+      ${c.private ? '' : threadBlock('photo', c.id, c.day)}`,
     onDelete: () => safely((c.private ? store.removePrivateClip : store.removePhoto)(state.id, c.id)),
     onOk: fd => safely((c.private ? store.patchPrivateClip : store.patchPhoto)(state.id, c.id, { caption: (fd.get('caption') || '').trim(), time: fd.get('time') || clipTime(c) })),
   });
+  if (!c.private) bindThread();
 }
 
 /* ----- 回顧播放：同一時段的片段放在同一個畫面 ----- */
@@ -2437,13 +2720,22 @@ function renderRecap() {
         const dp = plans.filter(p => p.day === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
         const entries = Object.entries(state.data.diary[d]?.entries || {}).filter(([, e]) => e.text);
         const ph = photos.filter(p => p.day === d);
-        if (!dp.length && !entries.length && !ph.length) return '';
+        const talk = commentsOfDay(d);
+        const dayRx = reactCounts(state.data.diary[d]);
+        const dayPolls = itemsOf('poll').filter(p => p.day === d && pollStats(p).votes.length);
+        if (!dp.length && !entries.length && !ph.length && !talk.length && !dayPolls.length) return '';
         return `
         <section class="recap-day">
           <h3><span>Day ${i + 1}</span> ${fmtDay(d)}</h3>
           ${dp.length ? `<p class="recap-route">${dp.map(p => esc(p.title)).join(' → ')}</p>` : ''}
           ${entries.map(([who, e]) => `<blockquote><p>${esc(e.text)}</p><cite>— ${esc(who)}</cite></blockquote>`).join('')}
-          ${ph.length ? `<div class="recap-photos">${ph.map(p => `<figure>${p.type === 'video' ? `<video src="${p.src}" ${p.poster ? `poster="${p.poster}"` : ''} muted loop playsinline controls preload="none"></video>` : `<img src="${p.src}" alt="" loading="lazy" />`}${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
+          ${ph.length ? `<div class="recap-photos">${ph.map(p => `<figure>${p.type === 'video' ? `<video src="${p.src}" ${p.poster ? `poster="${p.poster}"` : ''} muted loop playsinline controls preload="none"></video>` : `<img src="${p.src}" alt="" loading="lazy" />`}${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}${clipBadge(p)}</figure>`).join('')}</div>` : ''}
+          ${dayPolls.map(p => { const { by, sorted } = pollStats(p); const w = p.options.find(o => o.id === p.closed) || sorted[0];
+            return `<p class="recap-poll">${ico('vote')} ${esc(p.question)} <span>→</span> <strong>${esc(w.title)}</strong><small>${by[w.id].length} 票</small></p>`; }).join('')}
+          ${talk.length || dayRx.length ? `<div class="recap-wall">
+            <h4>${ico('chat')} 旅伴留言牆 ${dayRx.map(([e, ws]) => `<span class="rx">${e}<b>${ws.length}</b></span>`).join('')}</h4>
+            ${talk.map(c => `<p class="rw">${avatar(c.who)}<span><strong>${esc(c.who)}</strong>${commentWhere(c) ? `<em>${esc(commentWhere(c))}</em>` : ''}<br />${esc(c.text)}</span></p>`).join('')}
+          </div>` : ''}
         </section>`;
       }).join('')}
       ${state.readonly ? `<p class="hint center">用「旅行手帳」記錄的旅程</p>` : ''}
