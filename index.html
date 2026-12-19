@@ -12,7 +12,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <!-- 日記說明文字用的手寫感字體（霞鶩文楷），沒網路時會改用系統字 -->
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC&display=swap" />
+  <!-- 不擋畫面：字型檔慢或連不上時，App 照樣先打開 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC&display=swap" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -49,6 +50,30 @@
   <div id="lightbox" hidden><img alt="" /></div>
   <div id="toast" role="status" hidden></div>
 
+  <!-- 開不起來的保險：程式出錯或 12 秒還沒載好，就顯示「重新載入」，按下會清掉舊快取 -->
+  <div id="bootFail" hidden style="position:fixed;left:16px;right:16px;bottom:24px;z-index:9999;background:#fff;border:2px solid #5E8C61;border-radius:16px;padding:16px;font:16px/1.5 sans-serif;color:#2F3A2F;box-shadow:0 6px 24px rgba(0,0,0,.2)">
+    <p style="margin:0 0 10px">App 沒有順利打開，可能是舊版暫存卡住了。</p>
+    <button type="button" id="bootReload" style="width:100%;padding:12px;border:0;border-radius:12px;background:#5E8C61;color:#fff;font-size:16px">清除暫存並重新載入</button>
+  </div>
+  <script>
+    (function () {
+      var show = function () { if (!window.__booted) document.getElementById('bootFail').hidden = false; };
+      // 只管自己網站的程式壞掉，其他圖片、Google 登入元件載不到不算
+      window.addEventListener('error', function (e) {
+        var t = e.target;
+        var mine = e instanceof ErrorEvent || (t && t.tagName === 'SCRIPT' && (t.src || '').indexOf(location.origin) === 0);
+        if (mine && !window.__booted) show();
+      }, true);
+      setTimeout(show, 12000);
+      document.getElementById('bootReload').onclick = function () {
+        var done = function () { location.replace(location.pathname + '?r=' + Date.now() + location.hash); };
+        var jobs = [];
+        if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+        if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+        Promise.all(jobs).then(done, done);
+      };
+    })();
+  </script>
   <script type="module" src="app.js"></script>
 </body>
 </html>
