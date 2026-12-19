@@ -72,7 +72,7 @@ const local = {
     return Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('me:')).map(k => [k.slice(3), localStorage.getItem(k)]));
   },
   clear() {
-    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips').forEach(k => localStorage.removeItem(k));
+    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips' || k === 'avatar').forEach(k => localStorage.removeItem(k));
   },
 };
 
@@ -88,6 +88,7 @@ function syncProfile() {
 async function pullProfile(given) {
   const prof = given || await store.loadProfile();
   if (!prof) return;
+  if (prof.avatar !== undefined) { if (prof.avatar) localStorage.setItem('avatar', prof.avatar); else localStorage.removeItem('avatar'); }
   const trash = [...local.trash(), ...(prof.trash || []).filter(t => !local.trash().some(m => m.id === t.id) && !local.trips().some(m => m.id === t.id))];
   localStorage.setItem('tripTrash', JSON.stringify(trash));
   const mine = local.trips();
@@ -205,6 +206,70 @@ function bindThemePicker(root) {
   });
 }
 
+/* ---------- 左側選單：帳號＋介面配色 ---------- */
+const myAvatar = () => { try { return localStorage.getItem('avatar') || ''; } catch { return ''; } };
+// 頭貼：有自己上傳的照片就用照片，不然顯示名字的第一個字
+function avatarHtml(acct, cls = '') {
+  const pic = myAvatar();
+  if (pic) return `<span class="avatar ${cls}"><img src="${esc(pic)}" alt="" /></span>`;
+  const ch = acct ? Array.from((acct.name || acct.email || '?').trim())[0].toUpperCase() : '';
+  return `<span class="avatar ${cls}">${ch ? `<b>${esc(ch)}</b>` : ico('person')}</span>`;
+}
+function openDrawer() { renderDrawer(); $('#drawer').classList.add('open'); $('#drawerMask').hidden = false; }
+function closeDrawer() { const d = $('#drawer'); if (d) d.classList.remove('open'); const m = $('#drawerMask'); if (m) m.hidden = true; }
+function renderDrawer() {
+  const acct = store.account();
+  const pic = myAvatar();
+  $('#drawerBody').innerHTML = `
+    <div class="drawer-acct">
+      ${acct ? `
+        <button type="button" class="avatar-edit" id="avatarBtn" aria-label="更換頭貼">${avatarHtml(acct, 'big')}<i class="cam">${ico('camera')}</i></button>
+        <strong>${esc(acct.name || 'Google 帳號')}</strong>
+        <small>${esc(acct.email)}</small>
+        <small class="sync">旅程會同步到這個帳號</small>
+        <div class="avatar-acts">
+          <button type="button" class="link" id="avatarUp">${pic ? '換一張頭貼' : '上傳頭貼'}</button>
+          ${pic ? '<button type="button" class="link" id="avatarReset">改回名字</button>' : ''}
+        </div>
+        <button type="button" class="drawer-out" id="signOutBtn">登出</button>`
+      : `
+        ${avatarHtml(null, 'big')}
+        <strong>尚未登入</strong>
+        <small>登入 Google 後，換手機也能找回你的旅程</small>
+        <button type="button" class="primary" id="signInBtn">用 Google 登入</button>`}
+    </div>
+    <div class="drawer-sec"><h3>介面配色</h3>${themePicker()}<p class="hint">只影響這台裝置</p></div>
+    <input type="file" accept="image/*" id="avatarFile" hidden />`;
+  const body = $('#drawerBody');
+  bindThemePicker(body);
+  const si = $('#signInBtn'); if (si) si.onclick = () => { closeDrawer(); signIn(); };
+  const so = $('#signOutBtn'); if (so) so.onclick = () => { closeDrawer(); signOutGoogle(); };
+  const file = $('#avatarFile');
+  [$('#avatarBtn'), $('#avatarUp')].forEach(b => b && (b.onclick = () => file.click()));
+  file.onchange = async () => {
+    const f = file.files[0]; if (!f) return;
+    try { await saveAvatar(await squareAvatar(f)); toast('頭貼換好了'); }
+    catch (e) { console.error(e); toast('頭貼上傳失敗：' + (e.code || e.message)); }
+  };
+  const rs = $('#avatarReset'); if (rs) rs.onclick = async () => { await saveAvatar(''); toast('已改回名字頭貼'); };
+}
+async function saveAvatar(dataUrl) {
+  if (dataUrl) localStorage.setItem('avatar', dataUrl); else localStorage.removeItem('avatar');
+  renderDrawer();
+  await store.saveProfile({ avatar: dataUrl });
+}
+// 裁成正方形、縮成 256px，存進帳號資料（很小，免費方案也沒問題）
+async function squareAvatar(file) {
+  const img = await new Promise((resolve, reject) => {
+    const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = URL.createObjectURL(file);
+  });
+  const side = Math.min(img.width, img.height), size = 256;
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  URL.revokeObjectURL(img.src);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+
 /* ---------- 首頁 ---------- */
 function showHome() {
   if (state.unwatch) state.unwatch();
@@ -212,6 +277,7 @@ function showHome() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('#title').textContent = '旅行手帳';
   $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
+  $('#menuBtn').hidden = false;
   // 分「準備啟程」（還沒結束）和「已完結」；兩區都依出發日排，日期越近的越下面
   const now = today();
   const trips = local.trips().slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
@@ -226,19 +292,8 @@ function showHome() {
           </button></li>`;
   const tripGroup = (label, list) => list.length ? `<h4 class="trip-group">${label}<small>${list.length}</small></h4>
       <ul class="trip-list">${list.map(tripRow).join('')}</ul>` : '';
-  const acct = store.account();
   $('#view').innerHTML = `
     <section class="home">
-      <div class="card account">
-        ${acct ? `
-          ${acct.photo ? `<img src="${esc(acct.photo)}" alt="" referrerpolicy="no-referrer" />` : `<span class="avatar">${ico('person')}</span>`}
-          <div><strong>${esc(acct.name || 'Google 帳號')}</strong><small>${esc(acct.email)} · 旅程會同步到這個帳號</small></div>
-          <button class="link" id="signOutBtn">登出</button>`
-        : `
-          <span class="avatar">${ico('person')}</span>
-          <div><strong>尚未登入</strong><small>登入 Google 後，換手機也能找回你的旅程</small></div>
-          <button class="primary" id="signInBtn">用 Google 登入</button>`}
-      </div>
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
       ${trips.length || local.trash().length ? `<div class="list-head"><h3>我的旅程</h3>
         <button id="tripTrashBtn" class="trash-mini" aria-label="垃圾桶">${ico('trash')}${local.trash().length ? `<b>${local.trash().length}</b>` : ''}</button></div>` : ''}
@@ -246,7 +301,6 @@ function showHome() {
       ${tripGroup('已完結', done)}
       ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
       <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
-      <div class="card theme-card" style="margin-top:22px"><h3>介面配色</h3>${themePicker()}</div>
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
   bindSwipe($('#view'), id => {
@@ -258,9 +312,7 @@ function showHome() {
   });
   const tb = $('#tripTrashBtn'); if (tb) tb.onclick = showTripTrash;
   $('#newTrip').onclick = newTrip;
-  bindThemePicker($('#view'));
-  const si = $('#signInBtn'); if (si) si.onclick = signIn;
-  const so = $('#signOutBtn'); if (so) so.onclick = signOutGoogle;
+  renderDrawer();
 }
 
 function go(id) { location.hash = 't=' + id; }
@@ -373,7 +425,7 @@ async function openTrip(id, readonly = false) {
   if (state.unwatch) state.unwatch();
   Object.assign(state, { id, data: null, tab: readonly ? 'recap' : 'plan', day: null, readonly });
   $('#view').innerHTML = '<p class="empty">載入中…</p>';
-  $('#backBtn').hidden = false;
+  $('#backBtn').hidden = false; $('#menuBtn').hidden = true; closeDrawer();
   state.unwatch = store.watchTrip(id, data => {
     if (state.id !== id) return;
     if (!data.info) {
@@ -433,7 +485,7 @@ function render() {
   if (!state.data) return;
   const t = info();
   $('#title').textContent = t.name;
-  $('#backBtn').hidden = state.readonly;
+  $('#backBtn').hidden = state.readonly; $('#menuBtn').hidden = true; closeDrawer();
   $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = state.readonly;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   const y = window.scrollY;
@@ -2803,6 +2855,9 @@ function renderRecap() {
 
 /* ---------- 啟動 ---------- */
 $('#backBtn').onclick = showHome;
+$('#menuBtn').onclick = openDrawer;
+$('#drawerMask').onclick = closeDrawer;
+$('#drawerClose').onclick = closeDrawer;
 $('#settingsBtn').onclick = editTrip;
 $('#shareBtn').onclick = share;
 $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };

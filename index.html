@@ -17,6 +17,7 @@
 </head>
 <body>
   <header class="topbar">
+    <button id="menuBtn" class="icon-btn" aria-label="選單"><i data-ico="menu"></i></button>
     <button id="backBtn" class="icon-btn" aria-label="回到旅程列表" hidden><i data-ico="back"></i></button>
     <h1 id="title">旅行手帳</h1>
     <button id="shareBtn" class="icon-btn share" aria-label="分享給旅伴" hidden><i data-ico="share"></i>分享</button>
@@ -24,6 +25,12 @@
   </header>
 
   <main id="view"></main>
+
+  <div id="drawerMask" hidden></div>
+  <aside id="drawer" aria-label="選單">
+    <div class="drawer-head"><strong>旅行手帳</strong><button type="button" id="drawerClose" class="dialog-x" aria-label="關閉">×</button></div>
+    <div id="drawerBody"></div>
+  </aside>
 
   <nav id="tabs" class="tabbar" hidden>
     <button data-tab="plan"><i data-ico="calendar"></i>行程</button>
