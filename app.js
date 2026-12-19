@@ -270,6 +270,87 @@ async function squareAvatar(file) {
   return c.toDataURL('image/jpeg', 0.82);
 }
 
+/* ---------- 首頁「旅行日記」：整合所有旅程的日記日曆 ---------- */
+let pendingOpen = null;
+let journalScope = 'shared';
+let journalCache = null;
+async function showJournal() {
+  if (state.unwatch) state.unwatch();
+  Object.assign(state, { id: null, data: null, unwatch: null });
+  $('#title').textContent = '旅行日記';
+  $('#backBtn').hidden = false; $('#menuBtn').hidden = true; closeDrawer();
+  const trips = local.trips();
+  if (!journalCache) $('#view').innerHTML = '<p class="empty">整理日記中…</p>';
+  else renderJournal(trips, journalCache);
+  try {
+    journalCache = await store.loadJournal(trips.map(t => t.id));
+    if (!state.id && $('#title').textContent === '旅行日記') renderJournal(trips, journalCache);
+  } catch (e) { console.error(e); $('#view').innerHTML = `<section><p class="empty">讀不到日記（${esc(e.code || e.message)}）</p></section>`; }
+}
+function renderJournal(trips, data) {
+  const mine = journalScope === 'mine';
+  // 每趟旅程、每一天：片段＋日記文字
+  const days = [];
+  for (const t of trips.slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''))) {
+    const d = data.find(x => x.id === t.id); if (!d) continue;
+    const clips = mine ? d.privClips : d.photos;
+    const tripDays = dateList(t.start, t.end);
+    for (const day of tripDays) {
+      const cs = clips.filter(c => c.day === day).sort((a, b) => clipTime(a).localeCompare(clipTime(b)));
+      const texts = mine ? [d.privNotes[day]?.text].filter(Boolean)
+        : Object.entries(d.diary[day]?.entries || {}).filter(([, e]) => e.text).sort(([a], [b]) => (b === local.me(t.id)) - (a === local.me(t.id))).map(([w, e]) => `${w}：${e.text}`);
+      if (!cs.length && !texts.length) continue;
+      days.push({ trip: t, day, n: tripDays.indexOf(day) + 1, clips: cs, texts, cover: cs.map(clipCover).find(Boolean) || '' });
+    }
+  }
+  const byDate = {};
+  for (const x of days) (byDate[x.day] ||= []).push(x);
+  const months = [...new Set(days.map(x => x.day.slice(0, 7)))].sort().reverse();
+  const tripCount = new Set(days.map(x => x.trip.id)).size;
+  const clipCount = days.reduce((s, x) => s + x.clips.length, 0);
+  $('#view').innerHTML = `
+    <section class="moments journal">
+      <div class="diary-head"><div class="segmented">
+        <button data-js="shared" class="${mine ? '' : 'active'}">${ico('person')} 共編日記</button>
+        <button data-js="mine" class="${mine ? 'active' : ''}">${ico('book')} 我的日記</button>
+      </div></div>
+      ${days.length ? `<p class="j-sum"><b>${tripCount}</b> 趟旅程・<b>${days.length}</b> 天・<b>${clipCount}</b> 個片段</p>` : ''}
+      ${months.map(m => {
+        const [y, mo] = m.split('-').map(Number);
+        const first = new Date(y, mo - 1, 1).getDay();
+        const count = new Date(y, mo, 0).getDate();
+        return `
+        <h2 class="cal-title">${y} 年 ${mo} 月</h2>
+        <div class="cal">${'日一二三四五六'.split('').map(w => `<div class="w">${w}</div>`).join('')}
+          ${'<div></div>'.repeat(first)}
+          ${Array.from({ length: count }, (_, i) => {
+            const d = `${m}-${String(i + 1).padStart(2, '0')}`;
+            const hit = byDate[d] || [];
+            const cover = hit.map(x => x.cover).find(Boolean);
+            const n = hit.reduce((s, x) => s + x.clips.length, 0);
+            return `<div class="d ${hit.length ? 'trip' : ''} ${cover ? 'has' : ''}" ${hit.length ? `data-jgo="${esc(hit[0].trip.id)}|${d}"` : ''}>
+              ${cover ? `<img src="${cover}" alt="" loading="lazy" />` : ''}<span>${i + 1}</span>${n ? `<span class="n">${n}</span>` : hit.length ? `<span class="n">${ico('edit')}</span>` : ''}</div>`;
+          }).join('')}
+        </div>`;
+      }).join('')}
+      <div class="recap-list">
+        ${days.length ? [...new Set(days.map(x => x.trip.id))].map(id => {
+          const list = days.filter(x => x.trip.id === id); const t = list[0].trip;
+          return `<h4 class="trip-group">${esc(t.name)}<small>${esc(t.start)} ～ ${esc(t.end)}</small></h4>
+          ${list.map(x => `<div class="row-card" data-jgo="${esc(id)}|${x.day}">${x.cover ? `<img src="${x.cover}" alt="" />` : '<span class="ph-empty"></span>'}
+            <div><b>Day ${x.n}・${fmtDay(x.day)}</b><small>${[x.clips.length ? `${x.clips.length} 個片段` : '', x.texts[0] ? esc(x.texts[0].slice(0, 40)) : ''].filter(Boolean).join('・')}</small></div>
+            <span class="j-go">›</span></div>`).join('')}`;
+        }).join('') : `<p class="empty">${mine ? '我的日記還是空的。' : '還沒有日記。'}到旅程的「日記」記錄此刻，就會出現在這裡。</p>`}
+      </div>
+    </section>`;
+  document.querySelectorAll('[data-js]').forEach(b => b.onclick = () => { journalScope = b.dataset.js; renderJournal(trips, data); });
+  document.querySelectorAll('[data-jgo]').forEach(el => el.onclick = () => {
+    const [id, day] = el.dataset.jgo.split('|');
+    pendingOpen = { id, day, scope: journalScope };
+    go(id);
+  });
+}
+
 /* ---------- 首頁 ---------- */
 function showHome() {
   if (state.unwatch) state.unwatch();
@@ -301,6 +382,11 @@ function showHome() {
       ${tripGroup('已完結', done)}
       ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
       <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
+      ${trips.length ? `<button class="journal-card" id="journalBtn">
+        <span class="j-ico">${ico('calendar')}</span>
+        <span><b>旅行日記</b><small>每一趟旅程的日記和片段，都整理在這本日曆裡</small></span>
+        <span class="j-go">›</span>
+      </button>` : ''}
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
   bindSwipe($('#view'), id => {
@@ -312,6 +398,7 @@ function showHome() {
   });
   const tb = $('#tripTrashBtn'); if (tb) tb.onclick = showTripTrash;
   $('#newTrip').onclick = newTrip;
+  const jb = $('#journalBtn'); if (jb) jb.onclick = showJournal;
   renderDrawer();
 }
 
@@ -439,6 +526,12 @@ async function openTrip(id, readonly = false) {
     if (first) {
       const days = dateList(data.info.start, data.info.end);
       state.day = days.includes(today()) ? today() : days[0];
+      // 從首頁「旅行日記」點進來：直接開那一天的日記
+      if (pendingOpen && pendingOpen.id === id) {
+        if (days.includes(pendingOpen.day)) state.day = pendingOpen.day;
+        Object.assign(state, { tab: 'diary', diaryView: 'today', diaryScope: pendingOpen.scope });
+      }
+      pendingOpen = null;
     }
     scheduleRender();
     if (!readonly && !data.info.members.includes(me())) askWhoAmI();
@@ -1379,20 +1472,18 @@ function clipSteps(clips) {
   return steps;
 }
 
-// 日記頁頂端：一排「共編／我的」切換＋日曆按鈕
-const diaryHead = cal => `
+// 日記頁頂端：「共編／我的」切換（日曆已搬到首頁的「旅行日記」）
+const diaryHead = () => `
   <div class="diary-head">
     <div class="segmented">
       <button data-scope="shared" class="${state.diaryScope === 'mine' ? '' : 'active'}">${ico('person')} 共編日記</button>
       <button data-scope="mine" class="${state.diaryScope === 'mine' ? 'active' : ''}">${ico('book')} 我的日記</button>
     </div>
-    <button class="tool" data-dv="${cal ? 'today' : 'cal'}" title="${cal ? '回到今天' : '回顧日曆'}">${ico(cal ? 'camera' : 'calendar')}<span>${cal ? '今天' : '日曆'}</span></button>
   </div>
   ${state.diaryScope === 'mine' && state.data.privError ? `<p class="card warn">私人空間暫時無法使用（${esc(state.data.privError)}）。資料庫規則可能還沒更新。</p>` : ''}`;
 const bindScopeTabs = () => document.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { state.diaryScope = b.dataset.scope; render(); });
 
 function renderDiary() {
-  if (state.diaryView === 'cal') return renderClipCalendar();
   const days = dateList(info().start, info().end);
   const clips = clipsOf(state.day);
   const who = [...new Set(clips.map(c => c.by))];
@@ -1404,7 +1495,7 @@ function renderDiary() {
   $('#view').innerHTML = `
     ${dayStrip()}
     <section class="moments">
-      ${diaryHead(false)}
+      ${diaryHead()}
       ${clips.length ? `
       <div class="daycard">
         <b>${clips.length}</b>
@@ -1433,7 +1524,6 @@ function renderDiary() {
     </section>`;
   bindDayStrip();
   bindScopeTabs();
-  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
   if ($('#playDay')) $('#playDay').onclick = () => openPlayer(state.day);
   $('#capture').onclick = captureMenu;
   $('#openRecap').onclick = () => { state.tab = 'recap'; render(); window.scrollTo(0, 0); };
@@ -1453,47 +1543,6 @@ function renderDiary() {
     timer = setTimeout(() => saveText(v), 600);
   };
   $('#diaryText').onblur = e => { clearTimeout(timer); if (e.target.value !== mine) saveText(e.target.value); };
-}
-
-function renderClipCalendar() {
-  const days = dateList(info().start, info().end);
-  const months = [...new Set(days.map(d => d.slice(0, 7)))];
-  const withClips = days.filter(d => clipsOf(d).length);
-  $('#view').innerHTML = `
-    <section class="moments">
-      ${diaryHead(true)}
-      ${months.map(m => {
-        const [y, mo] = m.split('-').map(Number);
-        const first = new Date(y, mo - 1, 1).getDay();
-        const count = new Date(y, mo, 0).getDate();
-        return `
-        <h2 class="cal-title">${y} 年 ${mo} 月</h2>
-        <div class="cal">${'日一二三四五六'.split('').map(w => `<div class="w">${w}</div>`).join('')}
-          ${'<div></div>'.repeat(first)}
-          ${Array.from({ length: count }, (_, i) => {
-            const d = `${m}-${String(i + 1).padStart(2, '0')}`;
-            const cs = days.includes(d) ? clipsOf(d) : [];
-            const cover = cs.map(clipCover).find(Boolean);
-            return `<div class="d ${days.includes(d) ? 'trip' : ''} ${cover ? 'has' : ''}" ${days.includes(d) ? `data-go="${d}"` : ''}>
-              ${cover ? `<img src="${cover}" alt="" loading="lazy" />` : ''}<span>${i + 1}</span>${cs.length ? `<span class="n">${cs.length}</span>` : ''}</div>`;
-          }).join('')}
-        </div>`;
-      }).join('')}
-      <div class="recap-list">
-        ${withClips.length ? withClips.map(d => {
-          const cs = clipsOf(d);
-          const cover = cs.map(clipCover).find(Boolean);
-          const plan = itemsOf('plan').filter(p => p.day === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')).slice(0, 3).map(p => p.title);
-          return `<div class="row-card" data-go="${d}">${cover ? `<img src="${cover}" alt="" />` : '<span class="ph-empty"></span>'}
-            <div><b>Day ${days.indexOf(d) + 1}・${fmtDay(d)}</b><small>${cs.length} 個片段${plan.length ? '・' + esc(plan.join('、')) : ''}</small></div>
-            <button class="go" data-play="${d}">${ico('clock')} 播放</button></div>`;
-        }).join('') : '<p class="empty">還沒有片段。到「今天的片段」按「記錄此刻」開始記錄。</p>'}
-      </div>
-    </section>`;
-  bindScopeTabs();
-  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
-  document.querySelectorAll('[data-play]').forEach(b => b.onclick = e => { e.stopPropagation(); openPlayer(b.dataset.play); });
-  document.querySelectorAll('[data-go]').forEach(el => el.onclick = () => { state.day = el.dataset.go; state.diaryView = 'today'; render(); window.scrollTo(0, 0); });
 }
 
 /* ----- 拍攝與上傳 ----- */

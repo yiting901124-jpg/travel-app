@@ -110,6 +110,21 @@ async function deletePrivate(tripId) {
   }
 }
 
+// 首頁「旅行日記」：一次讀出每趟旅程的日記（共編＋我的），只讀一次不訂閱
+export async function loadJournal(tripIds) {
+  const list = snap => snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const byDay = snap => Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
+  return Promise.all(tripIds.map(async id => {
+    const [photos, diary, privClips, privNotes] = await Promise.all([
+      getDocs(sub(id, 'photos')).then(list).catch(() => []),
+      getDocs(sub(id, 'diary')).then(byDay).catch(() => ({})),
+      getDocs(privCol(id, 'clips')).then(list).catch(() => []),
+      getDocs(privCol(id, 'notes')).then(byDay).catch(() => ({})),
+    ]);
+    return { id, photos: photos.filter(p => !p.deleted && !p.private), diary, privClips, privNotes };
+  }));
+}
+
 // 訂閱整個旅程；任何旅伴改了東西，onChange 都會拿到最新的完整資料
 export function watchTrip(id, onChange, onError) {
   const data = { id, info: null, items: [], trashItems: [], diary: {}, photos: [], trashPhotos: [], privClips: [], privNotes: {}, privError: null };
