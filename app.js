@@ -655,11 +655,11 @@ function renderPlan() {
           ${it.leg && it.place && items.slice(items.indexOf(it) + 1).find(x => x.place) ? `
           <li class="leg"><a target="_blank" rel="noopener" href="${esc(directionsUrl(it, items.slice(items.indexOf(it) + 1).find(x => x.place), it.leg.mode))}">${ico(LEG_ICON[it.leg.mode] || 'train')} ${esc(it.leg.how || '')}${it.leg.how ? '' : `約 ${fmtMin(it.leg.minutes)}`} ›</a></li>` : ''}`).join('')}
       </ol>
-      <div class="row">
+      <div class="plan-actions">
         <button class="primary" id="addPlan">＋ 新增行程</button>
-        ${items.filter(x => x.place).length ? `<button id="schedule">${ico('clock')} 排時間＋交通</button>` : ''}
-        <button id="importPlan">${ico('sparkle')} 從檔案 / 圖片匯入</button>
-        <button id="exportMyMaps">${ico('map')} 存到 Google 我的地圖</button>
+        ${items.filter(x => x.place).length ? `<button class="tool" id="schedule" title="排時間＋交通">${ico('clock')}<span>排時間</span></button>` : ''}
+        <button class="tool" id="importPlan" title="從檔案 / 圖片匯入">${ico('sparkle')}<span>匯入</span></button>
+        <button class="tool" id="exportMyMaps" title="存到 Google 我的地圖">${ico('map')}<span>我的地圖</span></button>
       </div>
     </section>`;
   bindDayStrip();
