@@ -714,10 +714,9 @@ function editPlan(item, isNew) {
 }
 
 /* ---------- 旅伴留言牆：在行程、照片、每一天下面按表情、留言 ---------- */
-const REACTS = ['❤️', '😂', '😍', '👍', '🤤', '😮'];
-// 表情畫法：sticker 手繪貼紙／line 手繪線條／stamp 文字印章（預覽用，選定後固定）
-const rxStyle = () => localStorage.getItem('rxStyle') || 'sticker';
-const rx = e => rxStyle() === 'emoji' ? e : rxStyle() === 'stamp' ? `<span class="rx-word">${RX_WORD[e] || e}</span>` : rxIcon(e, rxStyle());
+const REACTS = ['❤️', '😂', '😍', '👍', '🤤', '😮', '😡'];
+// 表情畫成手繪貼紙（資料裡還是存 emoji）
+const rx = e => rxIcon(e);
 // 每個人只改自己那一格（reacts.<key>、votes.<key>），旅伴同時按也不會互相蓋掉
 const whoKey = name => 'm' + Array.from(new TextEncoder().encode(name || '?'), b => b.toString(16).padStart(2, '0')).join('');
 const targetOf = (on, id, day) => on === 'plan' ? state.data.items.find(x => x.id === id)
@@ -1313,7 +1312,7 @@ function clipBadge(c) {
   const r = reactCounts(c).reduce((s, [, ws]) => s + ws.length, 0);
   const n = commentsOf('photo', c.id).length;
   if (!r && !n) return '';
-  return `<span class="soc">${r ? `${rxIcon('❤️', rxStyle() === 'line' ? 'line' : 'sticker')}${r}` : ''}${r && n ? ' ' : ''}${n ? `${ico('chat')}${n}` : ''}</span>`;
+  return `<span class="soc">${r ? `${rxIcon('❤️')}${r}` : ''}${r && n ? ' ' : ''}${n ? `${ico('chat')}${n}` : ''}</span>`;
 }
 
 // 依小時分組；每組最多 4 格，給回顧播放用
