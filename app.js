@@ -1083,6 +1083,18 @@ function renderClipCalendar() {
 }
 
 /* ----- 拍攝與上傳 ----- */
+// 片段要存到哪裡：shared 共編日記、mine 我的日記、both 兩邊都存（記住上次的選擇）
+const SAVE_TO = [['shared', '共編日記'], ['mine', '我的日記'], ['both', '兩邊都存']];
+const saveTo = () => localStorage.getItem('clipSaveTo') || (state.diaryScope === 'mine' ? 'mine' : 'shared');
+const saveToPicker = () => `<div class="save-to"><span>存到</span><div class="segmented">${SAVE_TO.map(([k, l]) =>
+  `<button type="button" data-st="${k}" class="${saveTo() === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
+function bindSaveTo(root) {
+  root.querySelectorAll('[data-st]').forEach(b => b.onclick = () => {
+    localStorage.setItem('clipSaveTo', b.dataset.st);
+    root.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('active', x === b));
+  });
+}
+
 function captureMenu() {
   openDialog({
     title: '記錄此刻',
@@ -1094,11 +1106,13 @@ function captureMenu() {
         <button type="button" id="cmVideo">${ico('clock')}<span>錄 ${CLIP_SECONDS} 秒影片</span></button>
         <button type="button" id="cmPick">${ico('book')}<span>從相簿選</span></button>
       </div>
+      ${saveToPicker()}
       <p class="hint">影片會自動剪成 ${CLIP_SECONDS} 秒並壓縮，方便大家一起看。</p>
       <input type="file" id="cmPhotoIn" accept="image/*" capture="environment" hidden />
       <input type="file" id="cmPickIn" accept="image/*,video/*" multiple hidden />`,
   });
   const close = () => $('#dialog').close('cancel');
+  bindSaveTo($('#dialogBody'));
   $('#cmPhoto').onclick = () => $('#cmPhotoIn').click();
   $('#cmPick').onclick = () => $('#cmPickIn').click();
   $('#cmVideo').onclick = () => { close(); recordClip(); };
@@ -1118,7 +1132,7 @@ async function prepareFiles(files, fromCamera) {
   }
   hideBusy();
   if (ready.length === 1) captionDialog(ready[0]);
-  else for (const c of ready) await saveClip(c);
+  else for (const c of ready) await saveClip({ ...c, toast: false });
   if (ready.length > 1) toast(`已加入 ${ready.length} 個片段`);
 }
 
@@ -1129,16 +1143,23 @@ function captionDialog(clip) {
     body: `
       <div class="cap-preview">${clip.type === 'video' ? `<video src="${clip.src}" autoplay muted loop playsinline></video>` : `<img src="${clip.src}" alt="" />`}</div>
       <label>說明（可不填）<input name="caption" maxlength="40" placeholder="例如：天守閣好壯觀" /></label>
-      <label>時間<input type="time" name="time" value="${esc(clip.time)}" /></label>`,
+      <label>時間<input type="time" name="time" value="${esc(clip.time)}" /></label>
+      ${saveToPicker()}`,
     onOk: fd => saveClip({ ...clip, caption: (fd.get('caption') || '').trim(), time: fd.get('time') || clip.time }),
   });
+  bindSaveTo($('#dialogBody'));
 }
 
 async function saveClip(c) {
   const doc = { day: state.day, type: c.type, src: c.src, caption: c.caption || '', time: c.time, by: me(), created: Date.now() };
   if (c.poster) doc.poster = c.poster;
   if (doc.src.length + (doc.poster || '').length > 1_000_000) { toast('檔案太大，請換一個比較短或比較小的'); return; }
-  try { await (state.diaryScope === 'mine' ? store.addPrivateClip(state.id, doc) : store.addPhoto(state.id, doc)); } catch (err) { console.error(err); toast('上傳失敗：' + (err.code || err.message)); }
+  const to = saveTo();
+  try {
+    if (to !== 'mine') await store.addPhoto(state.id, doc);
+    if (to !== 'shared') await store.addPrivateClip(state.id, { ...doc });
+  } catch (err) { console.error(err); toast('上傳失敗：' + (err.code || err.message)); return; }
+  if (c.toast !== false) toast(to === 'both' ? '已存到共編日記和我的日記' : to === 'mine' ? '已存到我的日記' : '已存到共編日記', 1800);
 }
 
 const blobToDataUrl = blob => new Promise((resolve, reject) => {

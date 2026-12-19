@@ -561,3 +561,8 @@ html[data-theme=coral] {
 .trash-list .trash-acts button.del { background: transparent; color: var(--muted); border: 1px solid var(--line); box-shadow: none; }
 .trash-list .trash-acts button.del.arm { background: #C0533F; border-color: #C0533F; color: #fff; }
 #tripTrashBtn { display: inline-flex; align-items: center; gap: 6px; }
+
+.save-to { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; }
+.save-to > span { flex: none; font-size: .85rem; color: var(--muted); }
+.save-to .segmented { flex: 1; margin: 0; }
+.save-to .segmented button { font-size: .82rem; padding: 8px 4px; }
