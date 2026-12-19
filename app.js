@@ -212,7 +212,13 @@ function showHome() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('#title').textContent = '旅行手帳';
   $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
-  const trips = local.trips();
+  // 依出發日由近到遠排；已經結束的旅程放最後（最近結束的在前）
+  const now = today();
+  const trips = local.trips().slice().sort((a, b) => {
+    const pa = (a.end || a.start) < now, pb = (b.end || b.start) < now;
+    if (pa !== pb) return pa ? 1 : -1;
+    return pa ? (b.start || '').localeCompare(a.start || '') : (a.start || '').localeCompare(b.start || '');
+  });
   const acct = store.account();
   $('#view').innerHTML = `
     <section class="home">
@@ -263,7 +269,7 @@ function newTrip() {
   openDialog({
     title: '新旅程',
     okText: '建立',
-    body: tripFields({ name: '', start: today(), end: today(), currency: 'TWD' }) + `
+    body: tripFields({ name: '', start: '', end: '', currency: 'TWD' }) + `
       <label>你的名字<input name="me" required placeholder="旅伴會看到這個名字" /></label>`,
     onOk: async fd => {
       const t = readTripFields(fd);
@@ -278,15 +284,60 @@ function newTrip() {
       } catch (e) { console.error(e); toast('建立失敗：' + (e.code || e.message)); }
     },
   });
+  bindRangePicker($('#dialogBody'));
+}
+
+/* 日曆區間選擇（像訂機票）：點第一下是出發日，第二下是回程日 */
+const WD = ['日', '一', '二', '三', '四', '五', '六'];
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function rangePicker(start, end) {
+  return `<div class="range-pick" data-month="${(start || today()).slice(0, 7)}">
+    <div class="rp-sum"></div>
+    <div class="rp-head"><button type="button" class="rp-nav" data-rp="-1" aria-label="上個月">‹</button><strong></strong><button type="button" class="rp-nav" data-rp="1" aria-label="下個月">›</button></div>
+    <div class="rp-grid"></div>
+    <input name="start" class="rp-val" required value="${esc(start || '')}" tabindex="-1" aria-label="出發日" />
+    <input name="end" class="rp-val" required value="${esc(end || '')}" tabindex="-1" aria-label="回程日" />
+  </div>`;
+}
+function bindRangePicker(root) {
+  const el = root.querySelector('.range-pick'); if (!el) return;
+  const sIn = el.querySelector('[name=start]'), eIn = el.querySelector('[name=end]');
+  const md = v => { const d = new Date(v + 'T00:00'); return `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）`; };
+  let picking = 'start';
+  const draw = () => {
+    const [y, m] = el.dataset.month.split('-').map(Number);
+    el.querySelector('.rp-head strong').textContent = `${y} 年 ${m} 月`;
+    const first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate();
+    const s = sIn.value, e = eIn.value, now = today();
+    let html = WD.map(w => `<span class="rp-wd">${w}</span>`).join('') + '<span></span>'.repeat(first.getDay());
+    for (let d = 1; d <= days; d++) {
+      const v = ymd(new Date(y, m - 1, d));
+      const cls = [v === s && 'start', v === e && 'end', s && e && v > s && v < e && 'in', v === now && 'today', v < now && 'past'].filter(Boolean).join(' ');
+      html += `<button type="button" class="rp-day ${cls}" data-d="${v}">${d}</button>`;
+    }
+    el.querySelector('.rp-grid').innerHTML = html;
+    const n = s && e ? Math.round((new Date(e) - new Date(s)) / 864e5) + 1 : 0;
+    el.querySelector('.rp-sum').innerHTML = s
+      ? `<b>${md(s)}</b><i>→</i><b>${e ? md(e) : '點回程日'}</b>${n ? `<small>${n} 天 ${n - 1} 夜</small>` : ''}`
+      : '<span>在日曆上點出發日，再點回程日</span>';
+    el.querySelectorAll('.rp-day').forEach(b => b.onclick = () => {
+      const v = b.dataset.d;
+      if (picking === 'start' || v < sIn.value) { sIn.value = v; eIn.value = ''; picking = 'end'; }
+      else { eIn.value = v; picking = 'start'; }
+      draw();
+    });
+  };
+  el.querySelectorAll('[data-rp]').forEach(b => b.onclick = () => {
+    const [y, m] = el.dataset.month.split('-').map(Number);
+    el.dataset.month = ymd(new Date(y, m - 1 + Number(b.dataset.rp), 1)).slice(0, 7); draw();
+  });
+  draw();
 }
 
 function tripFields(t) {
   return `
     <label>旅程名稱<input name="name" required value="${esc(t.name)}" placeholder="例如：東京五日遊" /></label>
-    <div class="grid2">
-      <label>出發日<input type="date" name="start" required value="${esc(t.start)}" /></label>
-      <label>回程日<input type="date" name="end" required value="${esc(t.end)}" /></label>
-    </div>
+    ${rangePicker(t.start, t.end)}
     <label>主要幣別（分帳、結清用這個幣別算）<select name="currency">${CURRENCIES.map(c =>
       `<option ${c === (t.currency || 'TWD').toUpperCase() ? 'selected' : ''}>${c}</option>`).join('')}</select></label>`;
 }
@@ -297,10 +348,7 @@ function renameTrip(t) {
     okText: '儲存',
     body: `
       <label>旅程名稱<input name="name" required maxlength="40" value="${esc(t.name)}" /></label>
-      <div class="grid2">
-        <label>出發日<input type="date" name="start" required value="${esc(t.start)}" /></label>
-        <label>回程日<input type="date" name="end" required value="${esc(t.end)}" /></label>
-      </div>
+      ${rangePicker(t.start, t.end)}
       <p class="hint">旅伴打開這趟旅程時也會看到新的名稱和日期。</p>`,
     onOk: async fd => {
       const start = fd.get('start'), end = fd.get('end') < start ? start : fd.get('end');
@@ -310,7 +358,7 @@ function renameTrip(t) {
       toast('已更新');
     },
   });
-  setTimeout(() => { const i = $('#dialogBody [name=name]'); i.focus(); i.select(); }, 50);
+  bindRangePicker($('#dialogBody'));
 }
 
 function readTripFields(fd) {
@@ -526,6 +574,7 @@ function editTrip() {
   });
   $('#switchMe').onclick = () => { $('#dialog').close('cancel'); local.setMe(state.id, ''); askWhoAmI(); };
   bindThemePicker($('#dialogBody'));
+  bindRangePicker($('#dialogBody'));
   $('#itemTrashBtn').onclick = () => { $('#dialog').close('cancel'); showItemTrash(); };
   $('#dialogDelete').textContent = '移到垃圾桶';
 }

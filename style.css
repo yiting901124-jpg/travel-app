@@ -572,3 +572,25 @@ html[data-theme=coral] {
 .trip-edit { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); }
 .trip-edit .ico { width: 20px; height: 20px; }
 .trip-edit:active { background: var(--accent-soft); color: var(--accent); }
+
+/* 日曆區間選擇 */
+.range-pick { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 6px 0 12px; background: var(--card); }
+.rp-sum { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 4px 10px; border-bottom: 1px dashed var(--line); margin-bottom: 8px; min-height: 28px; }
+.rp-sum b { font-size: 1rem; color: var(--ink); }
+.rp-sum i { font-style: normal; color: var(--muted); }
+.rp-sum small { margin-left: auto; color: var(--accent); font-weight: 600; font-size: .82rem; }
+.rp-sum span { color: var(--muted); font-size: .9rem; }
+.rp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.rp-head strong { font-size: .95rem; }
+.rp-nav { width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 1.3rem; line-height: 1; background: transparent; border: 0; box-shadow: none; color: var(--accent); }
+.rp-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; }
+.rp-wd { font-size: .72rem; color: var(--muted); padding: 4px 0; }
+.rp-day { height: 40px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: .92rem; color: var(--ink); position: relative; }
+.rp-day.past { color: var(--muted); opacity: .55; }
+.rp-day.today { font-weight: 700; color: var(--accent); }
+.rp-day.in { background: var(--accent-soft); }
+.rp-day.start, .rp-day.end { background: var(--accent); color: #fff; font-weight: 700; opacity: 1; }
+.rp-day.start { border-radius: 12px 0 0 12px; }
+.rp-day.end { border-radius: 0 12px 12px 0; }
+.rp-day.start.end, .rp-day.start:not(:has(~ .end)) { border-radius: 12px; }
+.rp-val { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; padding: 0; border: 0; }
