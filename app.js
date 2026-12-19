@@ -212,13 +212,20 @@ function showHome() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('#title').textContent = '旅行手帳';
   $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
-  // 依出發日由近到遠排；已經結束的旅程放最後（最近結束的在前）
+  // 分「準備啟程」（還沒結束）和「已完結」；兩區都依出發日排，日期越近的越下面
   const now = today();
-  const trips = local.trips().slice().sort((a, b) => {
-    const pa = (a.end || a.start) < now, pb = (b.end || b.start) < now;
-    if (pa !== pb) return pa ? 1 : -1;
-    return pa ? (b.start || '').localeCompare(a.start || '') : (a.start || '').localeCompare(b.start || '');
-  });
+  const trips = local.trips().slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  const upcoming = trips.filter(t => (t.end || t.start || now) >= now);
+  const done = trips.filter(t => (t.end || t.start || now) < now);
+  const tripRow = t => `
+          <li class="trip-row"><button class="trip-swipe-del" data-del="${esc(t.id)}">${ico('trash')}<span>移到垃圾桶</span></button>
+            <button class="trip-card" data-id="${esc(t.id)}">
+            <strong>${esc(t.name)}</strong>
+            <span>${esc(t.start)} ～ ${esc(t.end)}</span>
+            <i class="trip-edit" role="button" aria-label="編輯名稱" data-edit="${esc(t.id)}">${ico('edit')}</i>
+          </button></li>`;
+  const tripGroup = (label, list) => list.length ? `<h4 class="trip-group">${label}<small>${list.length}</small></h4>
+      <ul class="trip-list">${list.map(tripRow).join('')}</ul>` : '';
   const acct = store.account();
   $('#view').innerHTML = `
     <section class="home">
@@ -235,15 +242,8 @@ function showHome() {
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
       ${trips.length || local.trash().length ? `<div class="list-head"><h3>我的旅程</h3>
         <button id="tripTrashBtn" class="trash-mini" aria-label="垃圾桶">${ico('trash')}${local.trash().length ? `<b>${local.trash().length}</b>` : ''}</button></div>` : ''}
-      <ul class="trip-list">
-        ${trips.map(t => `
-          <li class="trip-row"><button class="trip-swipe-del" data-del="${esc(t.id)}">${ico('trash')}<span>移到垃圾桶</span></button>
-            <button class="trip-card" data-id="${esc(t.id)}">
-            <strong>${esc(t.name)}</strong>
-            <span>${esc(t.start)} ～ ${esc(t.end)}</span>
-            <i class="trip-edit" role="button" aria-label="編輯名稱" data-edit="${esc(t.id)}">${ico('edit')}</i>
-          </button></li>`).join('')}
-      </ul>
+      ${tripGroup('準備啟程', upcoming)}
+      ${tripGroup('已完結', done)}
       ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
       <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
       <div class="card theme-card" style="margin-top:22px"><h3>介面配色</h3>${themePicker()}</div>

@@ -594,3 +594,6 @@ html[data-theme=coral] {
 .rp-day.end { border-radius: 0 12px 12px 0; }
 .rp-day.start.end, .rp-day.start:not(:has(~ .end)) { border-radius: 12px; }
 .rp-val { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; padding: 0; border: 0; }
+.trip-group { display: flex; align-items: center; gap: 8px; margin: 14px 4px 8px; font-size: .85rem; color: var(--accent); font-weight: 700; }
+.trip-group small { font-size: .72rem; color: var(--muted); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; font-weight: 600; }
+.list-head + .trip-group { margin-top: 4px; }
