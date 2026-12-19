@@ -2953,6 +2953,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 (async () => {
   if (!store.configured && !location.search.includes('emulator')) {
     $('#view').innerHTML = `<section><p class="empty">還沒設定雲端資料庫。<br />請依照 README 把 Firebase 設定貼進 <code>firebase-config.js</code>。</p></section>`;
+    window.__booted = true;
     return;
   }
   try {
@@ -2960,12 +2961,14 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<section><p class="empty">連不上雲端資料庫：${esc(e.message)}</p></section>`;
+    window.__booted = true;
     return;
   }
   if (store.account()) { await pullProfile().catch(e => console.warn('profile', e)); startProfileWatch(); }
   if (location.search.includes('emulator')) window.__test = { pullProfile, showHome, local, startProfileWatch };
   window.addEventListener('hashchange', route);
   if (/[tr]=/.test(location.hash)) route(); else showHome();
+  window.__booted = true;
 })();
 
 document.body.insertAdjacentHTML('afterbegin', ROUGH_DEFS);
