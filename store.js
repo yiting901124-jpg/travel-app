@@ -82,6 +82,9 @@ export const removeItem = (tripId, id) => updateDoc(doc(sub(tripId, 'items'), id
 export const restoreItem = (tripId, id) => updateDoc(doc(sub(tripId, 'items'), id), { deleted: 0 });
 export const patchItem = (tripId, id, data) => updateDoc(doc(sub(tripId, 'items'), id), data);
 
+// 投票加選項：用 arrayUnion，兩個人同時加也不會蓋掉對方
+export const addPollOption = (tripId, pollId, option) => updateDoc(doc(sub(tripId, 'items'), pollId), { options: arrayUnion(option) });
+
 export const setDiary = (tripId, day, data) => setDoc(doc(sub(tripId, 'diary'), day), data, { merge: true });
 
 export const addPhoto = (tripId, photo) => setDoc(doc(sub(tripId, 'photos'), newId()), photo);
