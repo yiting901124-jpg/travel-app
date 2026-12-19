@@ -47,3 +47,26 @@ export const ICON_NAMES = Object.keys(P);
 
 // 讓線條有點抖動的濾鏡，頁面只需要放一次
 export const ROUGH_DEFS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ico-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.22" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="1.5"/></filter></svg>';
+
+// ---------- 留言牆的手繪表情 ----------
+// 資料裡還是存 emoji（❤️😂…），只有畫面換成手繪圖
+const FACE = 'M12 3.4c4.9-.1 8.7 3.7 8.6 8.6 0 4.8-3.8 8.6-8.7 8.6-4.8 0-8.5-3.9-8.5-8.7.1-4.8 3.8-8.5 8.6-8.5z';
+const RX = {
+  '❤️': { base: 'M12 20.2c-3.3-2.4-7.6-5.6-8-9.4-.3-2.7 1.5-5 4-5.1 1.8-.1 3.1.9 4 2.4.9-1.6 2.3-2.6 4.1-2.5 2.5.2 4.1 2.5 3.8 5.2-.4 3.8-4.6 7-7.9 9.4z', fill: '#EE8A78', lines: ['M15.6 8.4c.9.3 1.5 1 1.6 1.9'], word: '愛了' },
+  '😂': { base: FACE, fill: '#F5CB6A', lines: ['M7.3 10.3c.7-1 1.8-1.1 2.6-.1M14 10.2c.8-1 1.9-1 2.7 0'], shapes: [['M7.3 13.4c3.1.3 6.3.3 9.4-.1-.4 2.7-2.3 4.4-4.7 4.4-2.4 0-4.3-1.7-4.7-4.3z', '#fff'], ['M4.6 11.8c-.7 1-.8 2-.2 2.6.6.4 1.3-.2 1.2-1.1M19.4 11.8c.7 1 .8 2 .2 2.6-.6.4-1.3-.2-1.2-1.1', '#9CC9E8']], word: '笑死' },
+  '😍': { base: FACE, fill: '#F5CB6A', lines: ['M8.4 14.6c2.3 2 5.2 2 7.4-.1'], shapes: [['M8.9 11.7c-1-.7-2.2-1.6-2.3-2.7 0-.8.5-1.4 1.2-1.4.5 0 .9.3 1.1.7.3-.4.6-.7 1.2-.7.7 0 1.2.7 1.1 1.4-.1 1.1-1.3 2-2.3 2.7zM15.1 11.7c-1-.7-2.2-1.6-2.3-2.7 0-.8.5-1.4 1.2-1.4.5 0 .9.3 1.1.7.3-.4.6-.7 1.2-.7.7 0 1.2.7 1.1 1.4-.1 1.1-1.3 2-2.3 2.7z', '#EE8A78']], word: '好美' },
+  '👍': { base: 'M8 10.4c1.6-1.7 2.9-3.7 3.4-6.1 1.5-.2 2.5.9 2.3 2.6l-.5 2.5c1.9-.1 3.7-.1 5.3.2 1.1.3 1.5 1.3 1.1 2.2l-1.6 6c-.3.9-1 1.4-2 1.4-2.7.1-5.4 0-8-.3z', fill: '#F5CB6A', shapes: [['M3.8 10.3c1.3-.1 2.7-.1 4 .1.2 3.2.2 6.5-.1 9.6-1.3.1-2.6.1-3.8 0-.2-3.2-.2-6.5-.1-9.7z', '#9DBF8E']], word: '讚' },
+  '🤤': { base: FACE, fill: '#F5CB6A', lines: ['M7.4 9.9c.7-.5 1.6-.5 2.3 0M14.4 9.9c.7-.5 1.6-.5 2.3 0', 'M7.8 13.4c2.6 1.6 5.7 1.6 8.4-.1'], shapes: [['M12.6 14.5c.2 1.5 1.1 2.5 2.4 2.3 1.1-.2 1.5-1.2 1.3-2.5-1.2.2-2.4.3-3.7.2z', '#EE8A78']], word: '好吃' },
+  '😮': { base: FACE, fill: '#F5CB6A', lines: ['M7.4 7.1c.8-.6 1.8-.8 2.7-.6M13.8 6.5c.9-.2 1.9 0 2.7.6', 'M8.9 9.6l.1.1M15.1 9.6l.1.1'], shapes: [['M12 12.8c1.3 0 2.2 1.1 2.2 2.4 0 1.4-1 2.4-2.2 2.4-1.2 0-2.2-1-2.2-2.4 0-1.3.9-2.4 2.2-2.4z', '#8C5A4A']], word: '哇' },
+};
+export const RX_WORD = Object.fromEntries(Object.entries(RX).map(([k, v]) => [k, v.word]));
+
+// style：line＝跟 app 圖示一樣的單色手繪線；sticker＝手繪貼紙（填色＋墨線）
+export function rxIcon(emoji, style = 'sticker') {
+  const r = RX[emoji];
+  if (!r) return emoji;
+  const ink = 'var(--rx-ink, #4A3F35)';
+  const p = (d, fill, sw = 1.6) => `<path d="${d}" fill="${style === 'sticker' ? fill : 'none'}" stroke="${style === 'sticker' ? ink : 'currentColor'}" stroke-width="${sw}"/>`;
+  const body = p(r.base, r.fill) + (r.shapes || []).map(([d, f]) => p(d, f, 1.3)).join('') + (r.lines || []).map(d => p(d, 'none', 1.5)).join('');
+  return `<svg class="rxi rxi-${style}" viewBox="0 0 24 24" aria-label="${r.word}" role="img"><g filter="url(#ico-rough)" stroke-linecap="round" stroke-linejoin="round">${body}${style === 'line' ? `<g class="sk" transform="translate(.6 .5) rotate(2 12 12)" opacity=".35">${body}</g>` : ''}</g></svg>`;
+}
