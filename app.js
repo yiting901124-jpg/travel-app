@@ -1365,9 +1365,8 @@ function openPlayer(day) {
         <button type="button" class="pl-close">${ico('close')}</button></header>
       <div class="split n${st.clips.length}">${st.clips.map(c => `
         <div class="cell">${c.type === 'video' ? `<video src="${c.src}" autoplay muted loop playsinline></video>` : `<img src="${c.src}" alt="" />`}
-          <span class="t">${esc(clipTime(c))}</span><span class="nm" style="background:${memberColor(c.by)}">${esc(c.by)}</span>
-          ${c.caption ? `<span class="cap">${esc(c.caption)}</span>` : ''}</div>`).join('')}</div>
-      <div class="clock">${st.hour}:00<small>${HOUR_NAME(+st.hour)}・${st.clips.length} 個片段</small></div>
+          <span class="t">${esc(clipTime(c))}</span><span class="nm" style="background:${memberColor(c.by)}">${esc(c.by)}</span></div>`).join('')}</div>
+      <div class="caps">${st.clips.filter(c => c.caption).map(c => `<p>${st.clips.length > 1 ? `<b style="background:${memberColor(c.by)}"></b>` : ''}${esc(c.caption)}</p>`).join('')}</div>
       <div class="tap prev"></div><div class="tap next"></div>
       <footer><button type="button" class="pl-share">${ico('share')} 分享</button><button type="button" class="p pl-save">${ico('camera')} 存成影片</button></footer>`;
     ov.style.setProperty('--dur', `${CLIP_SECONDS}s`);
