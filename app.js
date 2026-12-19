@@ -1044,12 +1044,15 @@ function clipSteps(clips) {
   return steps;
 }
 
-const scopeTabs = () => `
-  <div class="scope-tabs">
-    <button data-scope="shared" class="${state.diaryScope === 'mine' ? '' : 'on'}">${ico('person')} 共編日記</button>
-    <button data-scope="mine" class="${state.diaryScope === 'mine' ? 'on' : ''}">${ico('book')} 我的日記</button>
+// 日記頁頂端：一排「共編／我的」切換＋日曆按鈕
+const diaryHead = cal => `
+  <div class="diary-head">
+    <div class="segmented">
+      <button data-scope="shared" class="${state.diaryScope === 'mine' ? '' : 'active'}">${ico('person')} 共編日記</button>
+      <button data-scope="mine" class="${state.diaryScope === 'mine' ? 'active' : ''}">${ico('book')} 我的日記</button>
+    </div>
+    <button class="tool" data-dv="${cal ? 'today' : 'cal'}" title="${cal ? '回到今天' : '回顧日曆'}">${ico(cal ? 'camera' : 'calendar')}<span>${cal ? '今天' : '日曆'}</span></button>
   </div>
-  <p class="hint scope-hint">${state.diaryScope === 'mine' ? '存在你自己的帳號空間，只有你讀得到，不會出現在旅程回顧裡。' : '全團一起記錄，大家拍的片段和日記都會出現在這裡。'}</p>
   ${state.diaryScope === 'mine' && state.data.privError ? `<p class="card warn">私人空間暫時無法使用（${esc(state.data.privError)}）。資料庫規則可能還沒更新。</p>` : ''}`;
 const bindScopeTabs = () => document.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { state.diaryScope = b.dataset.scope; render(); });
 
@@ -1066,33 +1069,33 @@ function renderDiary() {
   $('#view').innerHTML = `
     ${dayStrip()}
     <section class="moments">
-      ${scopeTabs()}
-      <div class="segmented">
-        <button data-dv="today" class="active">今天的片段</button>
-        <button data-dv="cal">${ico('calendar')} 回顧日曆</button>
-      </div>
+      ${diaryHead(false)}
+      ${clips.length ? `
       <div class="daycard">
         <b>${clips.length}</b>
-        <span>${clips.length ? `個片段・${who.length} 位旅伴<br>Day ${days.indexOf(state.day) + 1} 的回顧已經整理好` : `個片段<br>按下方「記錄此刻」拍下第一個`}</span>
-        ${clips.length ? `<button id="playDay">${ico('clock')} 播放</button>` : ''}
-      </div>
+        <span>個片段<br>${who.length} 位旅伴</span>
+        <button id="playDay">${ico('clock')} 播放</button>
+        <button class="cap" id="capture">${ico('camera')} 記錄</button>
+      </div>` : `
+      <button class="cap-card" id="capture">
+        <span class="cap-ico">${ico('camera')}</span>
+        <span><b>記錄此刻</b><small>拍照或錄 ${CLIP_SECONDS} 秒影片，大家的片段會依時間排好，之後能播成回顧影片</small></span>
+      </button>`}
       ${who.length ? `<div class="who-row">${who.map(w => `<span><b style="background:${memberColor(w)}">${esc(w.slice(0, 1))}</b>${esc(w)} ${clips.filter(c => c.by === w).length}</span>`).join('')}</div>` : ''}
       ${hours.map(h => `
         <div class="hour"><time>${h}:00</time><div class="clips">
           ${clips.filter(c => clipTime(c).slice(0, 2) === h).map(c => `
             <div>${clipThumb(c)}<div class="by"><b style="background:${memberColor(c.by)}"></b>${esc(c.by)}</div></div>`).join('')}
         </div></div>`).join('')}
-      ${clips.length ? '' : `<div class="card empty-pack"><p>旅途中隨手拍照或錄 ${CLIP_SECONDS} 秒影片，<br>大家拍的片段會依時間排好，之後可以播成一支回顧影片。</p></div>`}
-      <details class="diary-box" ${mine || others.length ? 'open' : ''}>
-        <summary>${ico('edit')} 今天的日記</summary>
+      <div class="diary-box">
+        <h3>${ico('edit')} ${personal ? '我的私人日記' : '今天的日記'}</h3>
         ${others.map(([w, e]) => `<div class="card diary-other"><small>${esc(w)}</small><p>${esc(e.text)}</p></div>`).join('')}
-        <label class="diary-label">${personal ? '我的私人日記' : `${esc(me())} 的日記`}
-          <textarea id="diaryText" class="diary-text" rows="5" placeholder="${personal ? '只寫給自己看的心情…' : '今天發生了什麼事？'}">${esc(mine)}</textarea></label>
-        <p class="hint" id="saved">${personal ? '自動儲存，只有你看得到' : '自動儲存，旅伴會即時看到'}</p>
-      </details>
+        ${others.length ? `<small class="diary-label">${esc(me())} 的日記</small>` : ''}
+        <textarea id="diaryText" class="diary-text" rows="4" placeholder="${personal ? '只寫給自己看的心情…' : '今天發生了什麼事？'}">${esc(mine)}</textarea>
+        <p class="hint" id="saved">${personal ? '自動儲存，只有你看得到，不會出現在旅程回顧' : '自動儲存，旅伴會即時看到'}</p>
+      </div>
       <button class="recap-btn" id="openRecap">${ico('book')} 看整趟旅程回顧</button>
-    </section>
-    <button class="cap-btn" id="capture">${ico('camera')} 記錄此刻</button>`;
+    </section>`;
   bindDayStrip();
   bindScopeTabs();
   document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
@@ -1123,11 +1126,7 @@ function renderClipCalendar() {
   const withClips = days.filter(d => clipsOf(d).length);
   $('#view').innerHTML = `
     <section class="moments">
-      ${scopeTabs()}
-      <div class="segmented">
-        <button data-dv="today">今天的片段</button>
-        <button data-dv="cal" class="active">${ico('calendar')} 回顧日曆</button>
-      </div>
+      ${diaryHead(true)}
       ${months.map(m => {
         const [y, mo] = m.split('-').map(Number);
         const first = new Date(y, mo - 1, 1).getDay();
