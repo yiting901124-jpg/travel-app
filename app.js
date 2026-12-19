@@ -43,6 +43,10 @@ async function safely(promise) {
 /* ---------- 本機記住的東西：加入過的旅程、我是誰 ---------- */
 const local = {
   trips() { return JSON.parse(localStorage.getItem('joinedTrips') || '[]'); },
+  rename(id, data) {
+    localStorage.setItem('joinedTrips', JSON.stringify(local.trips().map(t => t.id === id ? { ...t, ...data } : t)));
+    syncProfile();
+  },
   remember(id, name, start, end) {
     const old = local.trips();
     const list = old.filter(t => t.id !== id);
@@ -231,6 +235,7 @@ function showHome() {
             <button class="trip-card" data-id="${esc(t.id)}">
             <strong>${esc(t.name)}</strong>
             <span>${esc(t.start)} ～ ${esc(t.end)}</span>
+            <i class="trip-edit" role="button" aria-label="編輯名稱" data-edit="${esc(t.id)}">${ico('edit')}</i>
           </button></li>`).join('')}
       </ul>
       ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
@@ -241,6 +246,9 @@ function showHome() {
   bindSwipe($('#view'), id => {
     const t = trips.find(x => x.id === id); if (!t) return;
     local.toTrash(t); showHome(); toast(`已把「${t.name}」移到垃圾桶`);
+  });
+  $('#view').querySelectorAll('[data-edit]').forEach(el => el.onclick = e => {
+    e.stopPropagation(); const t = trips.find(x => x.id === el.dataset.edit); if (t) renameTrip(t);
   });
   const tb = $('#tripTrashBtn'); if (tb) tb.onclick = showTripTrash;
   $('#newTrip').onclick = newTrip;
@@ -282,6 +290,29 @@ function tripFields(t) {
     <label>主要幣別（分帳、結清用這個幣別算）<select name="currency">${CURRENCIES.map(c =>
       `<option ${c === (t.currency || 'TWD').toUpperCase() ? 'selected' : ''}>${c}</option>`).join('')}</select></label>`;
 }
+/* 首頁直接改旅程名稱與日期（全團同步） */
+function renameTrip(t) {
+  openDialog({
+    title: '編輯旅程',
+    okText: '儲存',
+    body: `
+      <label>旅程名稱<input name="name" required maxlength="40" value="${esc(t.name)}" /></label>
+      <div class="grid2">
+        <label>出發日<input type="date" name="start" required value="${esc(t.start)}" /></label>
+        <label>回程日<input type="date" name="end" required value="${esc(t.end)}" /></label>
+      </div>
+      <p class="hint">旅伴打開這趟旅程時也會看到新的名稱和日期。</p>`,
+    onOk: async fd => {
+      const start = fd.get('start'), end = fd.get('end') < start ? start : fd.get('end');
+      const data = { name: fd.get('name').trim() || t.name, start, end };
+      local.rename(t.id, data); showHome();
+      await safely(store.updateTrip(t.id, data));
+      toast('已更新');
+    },
+  });
+  setTimeout(() => { const i = $('#dialogBody [name=name]'); i.focus(); i.select(); }, 50);
+}
+
 function readTripFields(fd) {
   const start = fd.get('start');
   const end = fd.get('end') < start ? start : fd.get('end');

@@ -566,3 +566,9 @@ html[data-theme=coral] {
 .save-to > span { flex: none; font-size: .85rem; color: var(--muted); }
 .save-to .segmented { flex: 1; margin: 0; }
 .save-to .segmented button { font-size: .82rem; padding: 8px 4px; }
+
+.trip-card { position: relative; }
+.trip-row .trip-card { padding-right: 56px; }
+.trip-edit { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); }
+.trip-edit .ico { width: 20px; height: 20px; }
+.trip-edit:active { background: var(--accent-soft); color: var(--accent); }
