@@ -60,15 +60,24 @@
   <!-- 開不起來的保險：程式出錯或 12 秒還沒載好，就顯示「重新載入」，按下會清掉舊快取 -->
   <div id="bootFail" hidden style="position:fixed;left:16px;right:16px;bottom:24px;z-index:9999;background:#fff;border:2px solid #5E8C61;border-radius:16px;padding:16px;font:16px/1.5 sans-serif;color:#2F3A2F;box-shadow:0 6px 24px rgba(0,0,0,.2)">
     <p style="margin:0 0 10px">App 沒有順利打開，可能是舊版暫存卡住了。</p>
+    <p id="bootWhy" style="margin:0 0 10px;font-size:13px;color:#777;word-break:break-all"></p>
     <button type="button" id="bootReload" style="width:100%;padding:12px;border:0;border-radius:12px;background:#5E8C61;color:#fff;font-size:16px">清除暫存並重新載入</button>
   </div>
   <script>
     (function () {
-      var show = function () { if (!window.__booted) document.getElementById('bootFail').hidden = false; };
+      var errs = [];
+      var show = function () {
+        if (window.__booted) return;
+        // 把卡在哪一步、什麼錯誤顯示出來，方便截圖回報
+        document.getElementById('bootWhy').textContent = '卡在：' + (window.__bootStep || '載入程式') + (errs.length ? '｜錯誤：' + errs.slice(-2).join('；') : '');
+        document.getElementById('bootFail').hidden = false;
+      };
+      window.addEventListener('unhandledrejection', function (e) { var r = e.reason; errs.push(String((r && (r.message || r.code)) || r)); if (!window.__booted) setTimeout(show, 500); });
       // 只管自己網站的程式壞掉，其他圖片、Google 登入元件載不到不算
       window.addEventListener('error', function (e) {
         var t = e.target;
         var mine = e instanceof ErrorEvent || (t && t.tagName === 'SCRIPT' && (t.src || '').indexOf(location.origin) === 0);
+        if (mine) errs.push((e.message || '') + (t && t.src ? ' ' + t.src.split('/').pop() : '') + (e.lineno ? ' @' + e.lineno : ''));
         if (mine && !window.__booted) show();
       }, true);
       setTimeout(show, 12000);
@@ -77,6 +86,13 @@
         var jobs = [];
         if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
         if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+        // 也清掉 Firestore 的離線資料（雲端資料不會少；Google 登入和本機旅程清單保留）
+        if (window.indexedDB && indexedDB.databases) jobs.push(indexedDB.databases().then(function (ds) {
+          return Promise.all(ds.filter(function (d) { return /^firestore\//.test(d.name || ''); }).map(function (d) {
+            return new Promise(function (ok) { var q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = function () { ok(); }; });
+          }));
+        }));
+        setTimeout(done, 3000);
         Promise.all(jobs).then(done, done);
       };
     })();
