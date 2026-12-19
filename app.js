@@ -72,7 +72,7 @@ const local = {
     return Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('me:')).map(k => [k.slice(3), localStorage.getItem(k)]));
   },
   clear() {
-    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips').forEach(k => localStorage.removeItem(k));
+    Object.keys(localStorage).filter(k => k.startsWith('me:') || k.startsWith('lastCur:') || k === 'joinedTrips' || k === 'avatar').forEach(k => localStorage.removeItem(k));
   },
 };
 
@@ -88,6 +88,7 @@ function syncProfile() {
 async function pullProfile(given) {
   const prof = given || await store.loadProfile();
   if (!prof) return;
+  if (prof.avatar !== undefined) { if (prof.avatar) localStorage.setItem('avatar', prof.avatar); else localStorage.removeItem('avatar'); }
   const trash = [...local.trash(), ...(prof.trash || []).filter(t => !local.trash().some(m => m.id === t.id) && !local.trips().some(m => m.id === t.id))];
   localStorage.setItem('tripTrash', JSON.stringify(trash));
   const mine = local.trips();
@@ -205,6 +206,151 @@ function bindThemePicker(root) {
   });
 }
 
+/* ---------- 左側選單：帳號＋介面配色 ---------- */
+const myAvatar = () => { try { return localStorage.getItem('avatar') || ''; } catch { return ''; } };
+// 頭貼：有自己上傳的照片就用照片，不然顯示名字的第一個字
+function avatarHtml(acct, cls = '') {
+  const pic = myAvatar();
+  if (pic) return `<span class="avatar ${cls}"><img src="${esc(pic)}" alt="" /></span>`;
+  const ch = acct ? Array.from((acct.name || acct.email || '?').trim())[0].toUpperCase() : '';
+  return `<span class="avatar ${cls}">${ch ? `<b>${esc(ch)}</b>` : ico('person')}</span>`;
+}
+function openDrawer() { renderDrawer(); $('#drawer').classList.add('open'); $('#drawerMask').hidden = false; }
+function closeDrawer() { const d = $('#drawer'); if (d) d.classList.remove('open'); const m = $('#drawerMask'); if (m) m.hidden = true; }
+function renderDrawer() {
+  const acct = store.account();
+  const pic = myAvatar();
+  $('#drawerBody').innerHTML = `
+    <div class="drawer-acct">
+      ${acct ? `
+        <button type="button" class="avatar-edit" id="avatarBtn" aria-label="更換頭貼">${avatarHtml(acct, 'big')}<i class="cam">${ico('camera')}</i></button>
+        <strong>${esc(acct.name || 'Google 帳號')}</strong>
+        <small>${esc(acct.email)}</small>
+        <small class="sync">旅程會同步到這個帳號</small>
+        <div class="avatar-acts">
+          <button type="button" class="link" id="avatarUp">${pic ? '換一張頭貼' : '上傳頭貼'}</button>
+          ${pic ? '<button type="button" class="link" id="avatarReset">改回名字</button>' : ''}
+        </div>
+        <button type="button" class="drawer-out" id="signOutBtn">登出</button>`
+      : `
+        ${avatarHtml(null, 'big')}
+        <strong>尚未登入</strong>
+        <small>登入 Google 後，換手機也能找回你的旅程</small>
+        <button type="button" class="primary" id="signInBtn">用 Google 登入</button>`}
+    </div>
+    <div class="drawer-sec"><h3>介面配色</h3>${themePicker()}<p class="hint">只影響這台裝置</p></div>
+    <input type="file" accept="image/*" id="avatarFile" hidden />`;
+  const body = $('#drawerBody');
+  bindThemePicker(body);
+  const si = $('#signInBtn'); if (si) si.onclick = () => { closeDrawer(); signIn(); };
+  const so = $('#signOutBtn'); if (so) so.onclick = () => { closeDrawer(); signOutGoogle(); };
+  const file = $('#avatarFile');
+  [$('#avatarBtn'), $('#avatarUp')].forEach(b => b && (b.onclick = () => file.click()));
+  file.onchange = async () => {
+    const f = file.files[0]; if (!f) return;
+    try { await saveAvatar(await squareAvatar(f)); toast('頭貼換好了'); }
+    catch (e) { console.error(e); toast('頭貼上傳失敗：' + (e.code || e.message)); }
+  };
+  const rs = $('#avatarReset'); if (rs) rs.onclick = async () => { await saveAvatar(''); toast('已改回名字頭貼'); };
+}
+async function saveAvatar(dataUrl) {
+  if (dataUrl) localStorage.setItem('avatar', dataUrl); else localStorage.removeItem('avatar');
+  renderDrawer();
+  await store.saveProfile({ avatar: dataUrl });
+}
+// 裁成正方形、縮成 256px，存進帳號資料（很小，免費方案也沒問題）
+async function squareAvatar(file) {
+  const img = await new Promise((resolve, reject) => {
+    const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = URL.createObjectURL(file);
+  });
+  const side = Math.min(img.width, img.height), size = 256;
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  URL.revokeObjectURL(img.src);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+
+/* ---------- 首頁「旅行日記」：整合所有旅程的日記日曆 ---------- */
+let pendingOpen = null;
+let journalScope = 'shared';
+let journalCache = null;
+async function showJournal() {
+  if (state.unwatch) state.unwatch();
+  Object.assign(state, { id: null, data: null, unwatch: null });
+  $('#title').textContent = '旅行日記';
+  $('#backBtn').hidden = false; $('#menuBtn').hidden = true; closeDrawer();
+  const trips = local.trips();
+  if (!journalCache) $('#view').innerHTML = '<p class="empty">整理日記中…</p>';
+  else renderJournal(trips, journalCache);
+  try {
+    journalCache = await store.loadJournal(trips.map(t => t.id));
+    if (!state.id && $('#title').textContent === '旅行日記') renderJournal(trips, journalCache);
+  } catch (e) { console.error(e); $('#view').innerHTML = `<section><p class="empty">讀不到日記（${esc(e.code || e.message)}）</p></section>`; }
+}
+function renderJournal(trips, data) {
+  const mine = journalScope === 'mine';
+  // 每趟旅程、每一天：片段＋日記文字
+  const days = [];
+  for (const t of trips.slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''))) {
+    const d = data.find(x => x.id === t.id); if (!d) continue;
+    const clips = mine ? d.privClips : d.photos;
+    const tripDays = dateList(t.start, t.end);
+    for (const day of tripDays) {
+      const cs = clips.filter(c => c.day === day).sort((a, b) => clipTime(a).localeCompare(clipTime(b)));
+      const texts = mine ? [d.privNotes[day]?.text].filter(Boolean)
+        : Object.entries(d.diary[day]?.entries || {}).filter(([, e]) => e.text).sort(([a], [b]) => (b === local.me(t.id)) - (a === local.me(t.id))).map(([w, e]) => `${w}：${e.text}`);
+      if (!cs.length && !texts.length) continue;
+      days.push({ trip: t, day, n: tripDays.indexOf(day) + 1, clips: cs, texts, cover: cs.map(clipCover).find(Boolean) || '' });
+    }
+  }
+  const byDate = {};
+  for (const x of days) (byDate[x.day] ||= []).push(x);
+  const months = [...new Set(days.map(x => x.day.slice(0, 7)))].sort().reverse();
+  const tripCount = new Set(days.map(x => x.trip.id)).size;
+  const clipCount = days.reduce((s, x) => s + x.clips.length, 0);
+  $('#view').innerHTML = `
+    <section class="moments journal">
+      <div class="diary-head"><div class="segmented">
+        <button data-js="shared" class="${mine ? '' : 'active'}">${ico('person')} 共編日記</button>
+        <button data-js="mine" class="${mine ? 'active' : ''}">${ico('book')} 我的日記</button>
+      </div></div>
+      ${days.length ? `<p class="j-sum"><b>${tripCount}</b> 趟旅程・<b>${days.length}</b> 天・<b>${clipCount}</b> 個片段</p>` : ''}
+      ${months.map(m => {
+        const [y, mo] = m.split('-').map(Number);
+        const first = new Date(y, mo - 1, 1).getDay();
+        const count = new Date(y, mo, 0).getDate();
+        return `
+        <h2 class="cal-title">${y} 年 ${mo} 月</h2>
+        <div class="cal">${'日一二三四五六'.split('').map(w => `<div class="w">${w}</div>`).join('')}
+          ${'<div></div>'.repeat(first)}
+          ${Array.from({ length: count }, (_, i) => {
+            const d = `${m}-${String(i + 1).padStart(2, '0')}`;
+            const hit = byDate[d] || [];
+            const cover = hit.map(x => x.cover).find(Boolean);
+            const n = hit.reduce((s, x) => s + x.clips.length, 0);
+            return `<div class="d ${hit.length ? 'trip' : ''} ${cover ? 'has' : ''}" ${hit.length ? `data-jgo="${esc(hit[0].trip.id)}|${d}"` : ''}>
+              ${cover ? `<img src="${cover}" alt="" loading="lazy" />` : ''}<span>${i + 1}</span>${n ? `<span class="n">${n}</span>` : hit.length ? `<span class="n">${ico('edit')}</span>` : ''}</div>`;
+          }).join('')}
+        </div>`;
+      }).join('')}
+      <div class="recap-list">
+        ${days.length ? [...new Set(days.map(x => x.trip.id))].map(id => {
+          const list = days.filter(x => x.trip.id === id); const t = list[0].trip;
+          return `<h4 class="trip-group">${esc(t.name)}<small>${esc(t.start)} ～ ${esc(t.end)}</small></h4>
+          ${list.map(x => `<div class="row-card" data-jgo="${esc(id)}|${x.day}">${x.cover ? `<img src="${x.cover}" alt="" />` : '<span class="ph-empty"></span>'}
+            <div><b>Day ${x.n}・${fmtDay(x.day)}</b><small>${[x.clips.length ? `${x.clips.length} 個片段` : '', x.texts[0] ? esc(x.texts[0].slice(0, 40)) : ''].filter(Boolean).join('・')}</small></div>
+            <span class="j-go">›</span></div>`).join('')}`;
+        }).join('') : `<p class="empty">${mine ? '我的日記還是空的。' : '還沒有日記。'}到旅程的「日記」記錄此刻，就會出現在這裡。</p>`}
+      </div>
+    </section>`;
+  document.querySelectorAll('[data-js]').forEach(b => b.onclick = () => { journalScope = b.dataset.js; renderJournal(trips, data); });
+  document.querySelectorAll('[data-jgo]').forEach(el => el.onclick = () => {
+    const [id, day] = el.dataset.jgo.split('|');
+    pendingOpen = { id, day, scope: journalScope };
+    go(id);
+  });
+}
+
 /* ---------- 首頁 ---------- */
 function showHome() {
   if (state.unwatch) state.unwatch();
@@ -212,6 +358,7 @@ function showHome() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('#title').textContent = '旅行手帳';
   $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
+  $('#menuBtn').hidden = false;
   // 分「準備啟程」（還沒結束）和「已完結」；兩區都依出發日排，日期越近的越下面
   const now = today();
   const trips = local.trips().slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
@@ -226,19 +373,8 @@ function showHome() {
           </button></li>`;
   const tripGroup = (label, list) => list.length ? `<h4 class="trip-group">${label}<small>${list.length}</small></h4>
       <ul class="trip-list">${list.map(tripRow).join('')}</ul>` : '';
-  const acct = store.account();
   $('#view').innerHTML = `
     <section class="home">
-      <div class="card account">
-        ${acct ? `
-          ${acct.photo ? `<img src="${esc(acct.photo)}" alt="" referrerpolicy="no-referrer" />` : `<span class="avatar">${ico('person')}</span>`}
-          <div><strong>${esc(acct.name || 'Google 帳號')}</strong><small>${esc(acct.email)} · 旅程會同步到這個帳號</small></div>
-          <button class="link" id="signOutBtn">登出</button>`
-        : `
-          <span class="avatar">${ico('person')}</span>
-          <div><strong>尚未登入</strong><small>登入 Google 後，換手機也能找回你的旅程</small></div>
-          <button class="primary" id="signInBtn">用 Google 登入</button>`}
-      </div>
       ${trips.length ? '' : '<p class="empty">還沒有旅程。建立一趟新旅行，或打開旅伴傳給你的分享連結。</p>'}
       ${trips.length || local.trash().length ? `<div class="list-head"><h3>我的旅程</h3>
         <button id="tripTrashBtn" class="trash-mini" aria-label="垃圾桶">${ico('trash')}${local.trash().length ? `<b>${local.trash().length}</b>` : ''}</button></div>` : ''}
@@ -246,7 +382,11 @@ function showHome() {
       ${tripGroup('已完結', done)}
       ${trips.length ? '<p class="hint swipe-hint">旅程卡往左滑可以移到垃圾桶</p>' : ''}
       <div class="row"><button class="primary" id="newTrip">＋ 新旅程</button></div>
-      <div class="card theme-card" style="margin-top:22px"><h3>介面配色</h3>${themePicker()}</div>
+      ${trips.length ? `<button class="journal-card" id="journalBtn">
+        <span class="j-ico">${ico('calendar')}</span>
+        <span><b>旅行日記</b><small>每一趟旅程的日記和片段，都整理在這本日曆裡</small></span>
+        <span class="j-go">›</span>
+      </button>` : ''}
     </section>`;
   $('#view').querySelectorAll('.trip-card').forEach(b => b.onclick = () => go(b.dataset.id));
   bindSwipe($('#view'), id => {
@@ -258,9 +398,8 @@ function showHome() {
   });
   const tb = $('#tripTrashBtn'); if (tb) tb.onclick = showTripTrash;
   $('#newTrip').onclick = newTrip;
-  bindThemePicker($('#view'));
-  const si = $('#signInBtn'); if (si) si.onclick = signIn;
-  const so = $('#signOutBtn'); if (so) so.onclick = signOutGoogle;
+  const jb = $('#journalBtn'); if (jb) jb.onclick = showJournal;
+  renderDrawer();
 }
 
 function go(id) { location.hash = 't=' + id; }
@@ -373,7 +512,7 @@ async function openTrip(id, readonly = false) {
   if (state.unwatch) state.unwatch();
   Object.assign(state, { id, data: null, tab: readonly ? 'recap' : 'plan', day: null, readonly });
   $('#view').innerHTML = '<p class="empty">載入中…</p>';
-  $('#backBtn').hidden = false;
+  $('#backBtn').hidden = false; $('#menuBtn').hidden = true; closeDrawer();
   state.unwatch = store.watchTrip(id, data => {
     if (state.id !== id) return;
     if (!data.info) {
@@ -387,6 +526,12 @@ async function openTrip(id, readonly = false) {
     if (first) {
       const days = dateList(data.info.start, data.info.end);
       state.day = days.includes(today()) ? today() : days[0];
+      // 從首頁「旅行日記」點進來：直接開那一天的日記
+      if (pendingOpen && pendingOpen.id === id) {
+        if (days.includes(pendingOpen.day)) state.day = pendingOpen.day;
+        Object.assign(state, { tab: 'diary', diaryView: 'today', diaryScope: pendingOpen.scope });
+      }
+      pendingOpen = null;
     }
     scheduleRender();
     if (!readonly && !data.info.members.includes(me())) askWhoAmI();
@@ -433,7 +578,7 @@ function render() {
   if (!state.data) return;
   const t = info();
   $('#title').textContent = t.name;
-  $('#backBtn').hidden = state.readonly;
+  $('#backBtn').hidden = state.readonly; $('#menuBtn').hidden = true; closeDrawer();
   $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = state.readonly;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   const y = window.scrollY;
@@ -1327,20 +1472,18 @@ function clipSteps(clips) {
   return steps;
 }
 
-// 日記頁頂端：一排「共編／我的」切換＋日曆按鈕
-const diaryHead = cal => `
+// 日記頁頂端：「共編／我的」切換（日曆已搬到首頁的「旅行日記」）
+const diaryHead = () => `
   <div class="diary-head">
     <div class="segmented">
       <button data-scope="shared" class="${state.diaryScope === 'mine' ? '' : 'active'}">${ico('person')} 共編日記</button>
       <button data-scope="mine" class="${state.diaryScope === 'mine' ? 'active' : ''}">${ico('book')} 我的日記</button>
     </div>
-    <button class="tool" data-dv="${cal ? 'today' : 'cal'}" title="${cal ? '回到今天' : '回顧日曆'}">${ico(cal ? 'camera' : 'calendar')}<span>${cal ? '今天' : '日曆'}</span></button>
   </div>
   ${state.diaryScope === 'mine' && state.data.privError ? `<p class="card warn">私人空間暫時無法使用（${esc(state.data.privError)}）。資料庫規則可能還沒更新。</p>` : ''}`;
 const bindScopeTabs = () => document.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { state.diaryScope = b.dataset.scope; render(); });
 
 function renderDiary() {
-  if (state.diaryView === 'cal') return renderClipCalendar();
   const days = dateList(info().start, info().end);
   const clips = clipsOf(state.day);
   const who = [...new Set(clips.map(c => c.by))];
@@ -1352,7 +1495,7 @@ function renderDiary() {
   $('#view').innerHTML = `
     ${dayStrip()}
     <section class="moments">
-      ${diaryHead(false)}
+      ${diaryHead()}
       ${clips.length ? `
       <div class="daycard">
         <b>${clips.length}</b>
@@ -1381,7 +1524,6 @@ function renderDiary() {
     </section>`;
   bindDayStrip();
   bindScopeTabs();
-  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
   if ($('#playDay')) $('#playDay').onclick = () => openPlayer(state.day);
   $('#capture').onclick = captureMenu;
   $('#openRecap').onclick = () => { state.tab = 'recap'; render(); window.scrollTo(0, 0); };
@@ -1401,47 +1543,6 @@ function renderDiary() {
     timer = setTimeout(() => saveText(v), 600);
   };
   $('#diaryText').onblur = e => { clearTimeout(timer); if (e.target.value !== mine) saveText(e.target.value); };
-}
-
-function renderClipCalendar() {
-  const days = dateList(info().start, info().end);
-  const months = [...new Set(days.map(d => d.slice(0, 7)))];
-  const withClips = days.filter(d => clipsOf(d).length);
-  $('#view').innerHTML = `
-    <section class="moments">
-      ${diaryHead(true)}
-      ${months.map(m => {
-        const [y, mo] = m.split('-').map(Number);
-        const first = new Date(y, mo - 1, 1).getDay();
-        const count = new Date(y, mo, 0).getDate();
-        return `
-        <h2 class="cal-title">${y} 年 ${mo} 月</h2>
-        <div class="cal">${'日一二三四五六'.split('').map(w => `<div class="w">${w}</div>`).join('')}
-          ${'<div></div>'.repeat(first)}
-          ${Array.from({ length: count }, (_, i) => {
-            const d = `${m}-${String(i + 1).padStart(2, '0')}`;
-            const cs = days.includes(d) ? clipsOf(d) : [];
-            const cover = cs.map(clipCover).find(Boolean);
-            return `<div class="d ${days.includes(d) ? 'trip' : ''} ${cover ? 'has' : ''}" ${days.includes(d) ? `data-go="${d}"` : ''}>
-              ${cover ? `<img src="${cover}" alt="" loading="lazy" />` : ''}<span>${i + 1}</span>${cs.length ? `<span class="n">${cs.length}</span>` : ''}</div>`;
-          }).join('')}
-        </div>`;
-      }).join('')}
-      <div class="recap-list">
-        ${withClips.length ? withClips.map(d => {
-          const cs = clipsOf(d);
-          const cover = cs.map(clipCover).find(Boolean);
-          const plan = itemsOf('plan').filter(p => p.day === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')).slice(0, 3).map(p => p.title);
-          return `<div class="row-card" data-go="${d}">${cover ? `<img src="${cover}" alt="" />` : '<span class="ph-empty"></span>'}
-            <div><b>Day ${days.indexOf(d) + 1}・${fmtDay(d)}</b><small>${cs.length} 個片段${plan.length ? '・' + esc(plan.join('、')) : ''}</small></div>
-            <button class="go" data-play="${d}">${ico('clock')} 播放</button></div>`;
-        }).join('') : '<p class="empty">還沒有片段。到「今天的片段」按「記錄此刻」開始記錄。</p>'}
-      </div>
-    </section>`;
-  bindScopeTabs();
-  document.querySelectorAll('[data-dv]').forEach(b => b.onclick = () => { state.diaryView = b.dataset.dv; render(); });
-  document.querySelectorAll('[data-play]').forEach(b => b.onclick = e => { e.stopPropagation(); openPlayer(b.dataset.play); });
-  document.querySelectorAll('[data-go]').forEach(el => el.onclick = () => { state.day = el.dataset.go; state.diaryView = 'today'; render(); window.scrollTo(0, 0); });
 }
 
 /* ----- 拍攝與上傳 ----- */
@@ -2803,6 +2904,9 @@ function renderRecap() {
 
 /* ---------- 啟動 ---------- */
 $('#backBtn').onclick = showHome;
+$('#menuBtn').onclick = openDrawer;
+$('#drawerMask').onclick = closeDrawer;
+$('#drawerClose').onclick = closeDrawer;
 $('#settingsBtn').onclick = editTrip;
 $('#shareBtn').onclick = share;
 $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };

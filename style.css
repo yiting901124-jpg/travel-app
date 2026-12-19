@@ -715,3 +715,43 @@ html[data-theme=coral] {
 .rx-pick .rx-word { font-size: .8rem; padding: 0 5px; }
 .rx-pick.mine .rx-word, .rx.mine .rx-word { color: #C0634E; }
 .rx-who .rx-word { font-size: .68rem; padding: 0 3px; }
+
+/* 左側選單（帳號＋介面配色） */
+#drawerMask { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.32); }
+#drawer { position: fixed; top: 0; bottom: 0; left: 0; z-index: 31; width: min(300px, 84vw); background: var(--bg); box-shadow: 4px 0 24px rgba(0,0,0,.18);
+  transform: translateX(-105%); transition: transform .25s ease; overflow-y: auto; padding: env(safe-area-inset-top) 0 calc(20px + env(safe-area-inset-bottom)); }
+#drawer.open { transform: none; }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; color: var(--muted); }
+.drawer-acct { margin: 6px 14px 14px; padding: 20px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); display: grid; justify-items: center; text-align: center; gap: 4px; }
+.drawer-acct strong { font-size: 1.1rem; margin-top: 8px; }
+.drawer-acct small { color: var(--muted); font-size: .8rem; word-break: break-all; }
+.drawer-acct .sync { font-size: .74rem; }
+.drawer-acct .primary { margin-top: 10px; }
+.avatar { display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); overflow: hidden; flex: none; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar b { font-weight: 700; line-height: 1; }
+.avatar.big { width: 84px; height: 84px; }
+.avatar.big b { font-size: 2.4rem; }
+.avatar.big .ico { width: 40px; height: 40px; }
+.avatar-edit { position: relative; background: none; border: 0; padding: 0; cursor: pointer; border-radius: 50%; }
+.avatar-edit .cam { position: absolute; right: -2px; bottom: -2px; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; border: 2px solid var(--card); }
+.avatar-edit .cam .ico { width: 16px; height: 16px; }
+.avatar-acts { display: flex; gap: 14px; margin-top: 6px; font-size: .85rem; }
+.drawer-out { margin-top: 12px; width: 100%; border-radius: 12px; padding: 9px; border: 1.5px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+.drawer-sec { margin: 0 14px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.drawer-sec h3 { margin: 0 0 10px; color: var(--ink); font-size: .95rem; }
+.drawer-sec .hint { margin: 8px 0 0; }
+.drawer-sec .theme-pick { grid-template-columns: 1fr; }
+
+/* 首頁「旅行日記」 */
+.journal-card { margin-top: 22px; width: 100%; display: flex; align-items: center; gap: 14px; text-align: left; padding: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+.journal-card > span:nth-child(2) { flex: 1; display: grid; gap: 2px; }
+.journal-card small { color: var(--muted); font-size: .8rem; }
+.journal-card .j-ico { width: 46px; height: 46px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
+.journal-card .j-ico .ico { width: 26px; height: 26px; }
+.j-go { color: var(--muted); font-size: 1.5rem; flex: none; }
+.j-sum { color: var(--muted); font-size: .88rem; margin: 4px 0 0; }
+.j-sum b { color: var(--accent); font-size: 1.05rem; }
+.journal .recap-list .trip-group { margin: 18px 0 8px; }
+.journal .cal .n .ico { width: 10px; height: 10px; }
+.row-card .j-go { margin-left: auto; padding-right: 6px; }
