@@ -40,8 +40,9 @@ h3 { margin: 22px 0 8px; font-size: .95rem; color: var(--muted); }
 .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
 .plan-actions { display: flex; gap: 5px; margin-top: 16px; align-items: stretch; }
 .plan-actions .primary { flex: 1; min-width: 0; white-space: nowrap; padding: 10px 4px; font-size: 1rem; border-radius: 16px; }
-.plan-actions .tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 52px; flex: none; padding: 8px 0; border-radius: 16px; font-size: .72rem; color: var(--muted); }
-.plan-actions .tool .ico { width: 24px; height: 24px; color: var(--accent); }
+.plan-actions .tool, .diary-head .tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 60px; padding: 8px 0; border-radius: 16px; font-size: .72rem; color: var(--muted); }
+.plan-actions .tool .ico, .diary-head .tool .ico { width: 24px; height: 24px; color: var(--accent); }
+.plan-actions .tool { width: 52px; flex: none; }
 
 button, .btn {
   border: 1px solid var(--line); background: var(--card); padding: 10px 16px; border-radius: 999px; cursor: pointer;
@@ -399,11 +400,21 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 #dialogBody .grid2:has(> label[hidden]) { grid-template-columns: 1fr; }
 
 /* 日記：每天的片段 */
-.moments { padding-bottom: 90px; }
-.moments .segmented { margin-bottom: 12px; }
+.moments { padding-bottom: 16px; }
+.diary-head { display: flex; gap: 8px; align-items: stretch; margin-bottom: 12px; }
+.diary-head .segmented { flex: 1; min-width: 0; }
+.diary-head .segmented button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
+.diary-head .segmented .ico { width: 18px; height: 18px; }
+.diary-head .tool { width: 56px; padding: 6px 0; }
+.cap-card { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; background: var(--accent-soft); color: var(--ink); border: 0; border-radius: 18px; padding: 18px 16px; margin-bottom: 12px; }
+.cap-card .cap-ico { flex: 0 0 auto; width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.cap-card .cap-ico .ico { width: 30px; height: 30px; }
+.cap-card b { display: block; font-size: 1.15rem; margin-bottom: 2px; }
+.cap-card small { display: block; font-size: .82rem; line-height: 1.45; opacity: .8; }
 .daycard { display: flex; align-items: center; gap: 14px; background: var(--accent); color: #fff; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
 .daycard b { font-size: 1.9rem; line-height: 1; }
 .daycard span { font-size: .9rem; line-height: 1.4; }
+.daycard button.cap { margin-left: 0; background: var(--accent-soft); color: var(--accent-deep, var(--accent)); }
 .daycard button { margin-left: auto; flex: 0 0 auto; white-space: nowrap; background: #fff; color: var(--accent); border: 0; border-radius: 99px; padding: 8px 14px; font-weight: 700; display: inline-flex; gap: 4px; align-items: center; }
 .who-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .who-row span { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px 4px 4px; font-size: .8rem; }
@@ -419,11 +430,10 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 .clip .t { position: absolute; left: 6px; top: 6px; z-index: 1; background: rgba(255,255,255,.9); color: var(--ink); font-size: .7rem; font-weight: 700; padding: 1px 7px; border-radius: 99px; }
 .clip .vid { position: absolute; right: 6px; top: 6px; z-index: 1; background: rgba(0,0,0,.45); color: #fff; font-size: .66rem; padding: 1px 6px; border-radius: 99px; }
 .clip .cap { position: absolute; left: 8px; right: 8px; bottom: 6px; z-index: 1; color: #fff; font-size: .75rem; line-height: 1.3; }
-.cap-btn { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--sun); color: #3d2e05; border: 0; border-radius: 99px; padding: 14px 24px; font-weight: 800; font-size: 1rem; box-shadow: 0 6px 18px rgba(0,0,0,.18); display: inline-flex; gap: 8px; align-items: center; z-index: 6; }
-.cap-btn .ico { width: 22px; height: 22px; }
 .diary-box { margin: 18px 0 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
-.diary-box summary { cursor: pointer; font-weight: 600; display: flex; gap: 6px; align-items: center; }
-.diary-box[open] summary { margin-bottom: 10px; }
+.diary-box h3 { font-size: 1rem; margin: 2px 0 10px; display: flex; gap: 6px; align-items: center; }
+.diary-box .diary-label { display: block; margin-bottom: 6px; }
+.diary-box .hint { margin: 6px 0 2px; }
 .cap-menu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .cap-menu button { display: grid; place-items: center; gap: 6px; padding: 16px 4px; border-radius: 14px; background: var(--accent-soft); border: 0; color: var(--ink); font-weight: 600; font-size: .85rem; }
 .cap-menu .ico { width: 28px; height: 28px; color: var(--accent); }
@@ -640,8 +650,7 @@ html[data-theme=coral] {
 .wall-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .wall-head .ico { width: 22px; height: 22px; color: var(--accent); }
 .wall-head small { color: var(--muted); margin-left: auto; font-size: .78rem; }
-.clip .soc { position: absolute; right: 6px; bottom: 6px; z-index: 2; background: rgba(255,255,255,.92); color: var(--ink); font-size: .68rem; padding: 1px 7px; border-radius: 99px; }
-.clip .cap { right: 64px; }
+.clip .soc { position: absolute; left: 6px; top: 28px; z-index: 2; background: rgba(255,255,255,.92); color: var(--ink); font-size: .68rem; padding: 1px 7px; border-radius: 99px; }
 .recap-photos figure { position: relative; }
 .recap-photos figure .soc { position: absolute; right: 6px; top: 6px; background: rgba(255,255,255,.92); color: #2F3A2F; font-size: .68rem; padding: 1px 7px; border-radius: 99px; }
 .recap-wall { margin-top: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
