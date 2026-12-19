@@ -1574,6 +1574,37 @@ async function squeezeVideo(file) {
   return { type: 'video', src: await blobToDataUrl(blob), poster };
 }
 
+// 開指定方向的鏡頭。facingMode 只寫字串時手機常常當成建議、直接開前鏡頭，
+// 所以先用 exact 要求；不行再退回，最後再從裝置清單用名稱找後鏡頭。
+async function openCamera(facing) {
+  const md = navigator.mediaDevices;
+  const size = { width: { ideal: 720 }, height: { ideal: 1280 } };
+  const tries = [
+    { video: { facingMode: { exact: facing }, ...size }, audio: true },
+    { video: { facingMode: { exact: facing } }, audio: false },
+    { video: { facingMode: facing }, audio: true },
+    { video: { facingMode: facing }, audio: false },
+  ];
+  let stream, lastErr;
+  for (const c of tries) {
+    try { stream = await md.getUserMedia(c); break; } catch (err) { lastErr = err; }
+  }
+  if (!stream) throw lastErr;
+  const got = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
+  if (got && got !== facing) {
+    // 開錯邊：照名稱找對的鏡頭（有權限之後 label 才拿得到）
+    const want = facing === 'environment' ? /back|rear|environment|後/i : /front|user|face|前/i;
+    const cam = (await md.enumerateDevices()).find(d => d.kind === 'videoinput' && want.test(d.label));
+    if (cam) {
+      const audio = stream.getAudioTracks().length > 0;
+      stream.getTracks().forEach(t => t.stop());
+      stream = await md.getUserMedia({ video: { deviceId: { exact: cam.deviceId }, ...size }, audio })
+        .catch(() => md.getUserMedia({ video: { deviceId: { exact: cam.deviceId } }, audio: false }));
+    }
+  }
+  return stream;
+}
+
 // 用相機直接錄 3 秒
 async function recordClip() {
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('這個瀏覽器不能直接錄影，請改用「從相簿選」'); return; }
@@ -1589,9 +1620,10 @@ async function recordClip() {
   const open = async () => {
     stop();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 720 }, height: { ideal: 1280 } }, audio: true })
-        .catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false }));
+      stream = await openCamera(facing);
       video.srcObject = stream;
+      // 前鏡頭像照鏡子一樣顯示（只影響預覽，錄下來的影片不變）
+      ov.classList.toggle('selfie', facing === 'user');
     } catch (err) { console.error(err); toast('無法開啟相機：' + (err.message || err.name)); ov.remove(); }
   };
   const quit = () => { stop(); ov.remove(); };

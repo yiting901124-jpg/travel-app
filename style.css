@@ -457,6 +457,7 @@ code.err { display: block; word-break: break-all; white-space: pre-wrap; font-si
 /* 錄影 */
 .recorder { position: fixed; inset: 0; background: #000; z-index: 40; color: #fff; }
 .recorder video { width: 100%; height: 100%; object-fit: cover; }
+.recorder.selfie video { transform: scaleX(-1); }
 .rec-top { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
 .rec-top button { background: rgba(0,0,0,.4); color: #fff; border: 0; border-radius: 99px; padding: 8px 14px; }
 .rec-bottom { position: absolute; bottom: calc(30px + env(safe-area-inset-bottom)); left: 0; right: 0; text-align: center; }
