@@ -1680,9 +1680,8 @@ function openPlayer(day) {
         <button type="button" class="pl-close">${ico('close')}</button></header>
       <div class="split n${st.clips.length}">${st.clips.map(c => `
         <div class="cell">${c.type === 'video' ? `<video src="${c.src}" autoplay muted loop playsinline></video>` : `<img src="${c.src}" alt="" />`}
-          <span class="t">${esc(clipTime(c))}</span><span class="nm" style="background:${memberColor(c.by)}">${esc(c.by)}</span>
-          ${c.caption ? `<span class="cap">${esc(c.caption)}</span>` : ''}</div>`).join('')}</div>
-      <div class="clock">${st.hour}:00<small>${HOUR_NAME(+st.hour)}・${st.clips.length} 個片段</small></div>
+          <span class="t">${esc(clipTime(c))}</span><span class="nm" style="background:${memberColor(c.by)}">${esc(c.by)}</span></div>`).join('')}</div>
+      <div class="caps">${st.clips.filter(c => c.caption).map(c => `<p>${st.clips.length > 1 ? `<b style="background:${memberColor(c.by)}"></b>` : ''}${esc(c.caption)}</p>`).join('')}</div>
       <div class="tap prev"></div><div class="tap next"></div>
       <footer><button type="button" class="pl-share">${ico('share')} 分享</button><button type="button" class="p pl-save">${ico('camera')} 存成影片</button></footer>`;
     ov.style.setProperty('--dur', `${CLIP_SECONDS}s`);
@@ -1722,6 +1721,8 @@ async function exportDayVideo(day, steps) {
   busyCancelled = false;
   const media = await Promise.all(steps.map(st => Promise.all(st.clips.map(load))));
   const font = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
+  const capFont = `"LXGW WenKai TC",${font}`;
+  try { await document.fonts.load(`40px "LXGW WenKai TC"`, steps.flatMap(st => st.clips.map(c => c.caption || '')).join('') || '字'); } catch { /* 沒網路就用系統字 */ }
   const cover = (el, x, y, w, h) => {
     const sw = el.videoWidth || el.naturalWidth, sh = el.videoHeight || el.naturalHeight;
     if (!sw || !sh) return;
@@ -1758,15 +1759,16 @@ async function exportDayVideo(day, steps) {
       pill(clipTime(c), x + 12, y + 12, 'rgba(255,255,255,.9)', '#2F3A2F');
       g.font = `700 24px ${font}`; const nw = g.measureText(c.by).width + 24;
       pill(c.by, x + w - nw - 12, y + 12, memberColor(c.by));
-      if (c.caption) {
-        const grd = g.createLinearGradient(0, y + ch - 110, 0, y + ch); grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,.55)');
-        g.fillStyle = grd; g.fillRect(x, y + ch - 110, w, 110);
-        g.fillStyle = '#fff'; g.font = `600 26px ${font}`; g.fillText(c.caption, x + 16, y + ch - 20, w - 32);
-      }
     });
-    g.fillStyle = '#fff'; g.textAlign = 'center';
-    g.font = `800 76px ${font}`; g.fillText(`${st.hour}:00`, W / 2, H - 92);
-    g.font = `400 24px ${font}`; g.globalAlpha = .75; g.fillText(`${HOUR_NAME(+st.hour)}・${n} 個片段`, W / 2, H - 52); g.globalAlpha = 1;
+    // 照片下方：每個片段的說明文字（手寫感字體），多張時前面加拍攝者顏色點
+    const caps = st.clips.filter(c => c.caption);
+    g.textAlign = 'center'; g.font = `400 40px ${capFont}`;
+    caps.forEach((c, k) => {
+      const y = H - 95 - (caps.length - 1) * 27 + k * 54;
+      const tw = Math.min(g.measureText(c.caption).width, W - 100);
+      if (n > 1) { g.fillStyle = memberColor(c.by); g.beginPath(); g.arc(W / 2 - tw / 2 - 18, y - 13, 7, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = '#fff'; g.fillText(c.caption, W / 2 + (n > 1 ? 8 : 0), y, W - 100);
+    });
     g.textAlign = 'left';
     if (raf !== null) raf = requestAnimationFrame(draw);
   };
