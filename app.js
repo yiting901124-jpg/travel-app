@@ -103,7 +103,7 @@ function startProfileWatch() {
   unwatchProfile = store.watchProfile(prof => {
     const before = JSON.stringify(local.trips());
     pullProfile(prof);
-    if (!state.id && JSON.stringify(local.trips()) !== before) showHome();
+    if (state.page === 'home' && JSON.stringify(local.trips()) !== before) showHome();
   });
 }
 
@@ -122,7 +122,7 @@ async function signIn() {
       : (e.code || e.message);
     toast('登入失敗：' + msg);
   }
-  if (!state.id) showHome();
+  if (state.page === 'home') showHome();
 }
 
 async function signOutGoogle() {
@@ -134,7 +134,7 @@ async function signOutGoogle() {
 }
 
 /* ---------- 狀態 ---------- */
-const state = { id: null, data: null, tab: 'plan', day: null, prepList: 'todo', diaryView: 'today', diaryScope: 'shared', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
+const state = { page: '', id: null, data: null, tab: 'plan', day: null, prepList: 'todo', diaryView: 'today', diaryScope: 'shared', bookTab: 'move', planView: 'list', mapStop: null, readonly: false, unwatch: null, pendingRender: false };
 const info = () => state.data.info;
 const me = () => local.me(state.id);
 const itemsOf = kind => state.data.items.filter(i => i.kind === kind).sort((a, b) => (a.created || 0) - (b.created || 0));
@@ -301,15 +301,16 @@ let journalScope = 'shared';
 let journalCache = null;
 async function showJournal() {
   if (state.unwatch) state.unwatch();
-  Object.assign(state, { id: null, data: null, unwatch: null });
+  Object.assign(state, { page: 'journal', id: null, data: null, unwatch: null });
   $('#title').textContent = '旅行日記';
+  $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
   $('#backBtn').hidden = false; $('#menuBtn').hidden = true; closeDrawer();
   const trips = local.trips();
   if (!journalCache) $('#view').innerHTML = '<p class="empty">整理日記中…</p>';
   else renderJournal(trips, journalCache);
   try {
     journalCache = await store.loadJournal(trips.map(t => t.id));
-    if (!state.id && $('#title').textContent === '旅行日記') renderJournal(trips, journalCache);
+    if (state.page === 'journal') renderJournal(trips, journalCache);
   } catch (e) { console.error(e); $('#view').innerHTML = `<section><p class="empty">讀不到日記（${esc(e.code || e.message)}）</p></section>`; }
 }
 function renderJournal(trips, data) {
@@ -379,7 +380,7 @@ function renderJournal(trips, data) {
 /* ---------- 首頁 ---------- */
 function showHome() {
   if (state.unwatch) state.unwatch();
-  Object.assign(state, { id: null, data: null, unwatch: null });
+  Object.assign(state, { page: 'home', id: null, data: null, unwatch: null });
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('#title').textContent = '旅行手帳';
   $('#backBtn').hidden = $('#settingsBtn').hidden = $('#shareBtn').hidden = $('#tabs').hidden = true;
@@ -423,11 +424,11 @@ function showHome() {
   });
   const tb = $('#tripTrashBtn'); if (tb) tb.onclick = showTripTrash;
   $('#newTrip').onclick = newTrip;
-  const jb = $('#journalBtn'); if (jb) jb.onclick = showJournal;
+  const jb = $('#journalBtn'); if (jb) jb.onclick = () => pushPage('#journal');
   renderDrawer();
 }
 
-function go(id) { location.hash = 't=' + id; }
+function go(id) { pushPage('#t=' + id); }
 
 function newTrip() {
   openDialog({
@@ -535,7 +536,9 @@ function readTripFields(fd) {
 async function openTrip(id, readonly = false) {
   if (state.id === id && state.readonly === readonly) return;
   if (state.unwatch) state.unwatch();
-  Object.assign(state, { id, data: null, tab: readonly ? 'recap' : 'plan', day: null, readonly });
+  // 等第一筆資料（通常從手機快取，很快）再滑進來，避免先滑進「載入中…」再閃一下；最多等 300ms
+  let ready; const loaded = new Promise(r => { ready = r; });
+  Object.assign(state, { page: 'trip', id, data: null, tab: readonly ? 'recap' : 'plan', day: null, readonly });
   $('#view').innerHTML = '<p class="empty">載入中…</p>';
   $('#backBtn').hidden = false; $('#menuBtn').hidden = true; closeDrawer();
   state.unwatch = store.watchTrip(id, data => {
@@ -560,11 +563,14 @@ async function openTrip(id, readonly = false) {
       syncTripAvatar(id);
     }
     scheduleRender();
+    ready();
     if (!readonly && !data.info.members.includes(me())) askWhoAmI();
   }, err => {
     console.error(err);
     $('#view').innerHTML = `<section><p class="empty">無法讀取旅程（${esc(err.code || err.message)}）</p></section>`;
+    ready();
   });
+  return Promise.race([loaded, new Promise(r => setTimeout(r, 300))]);
 }
 
 function askWhoAmI() {
@@ -735,7 +741,7 @@ function editTrip() {
       <button type="button" id="itemTrashBtn" class="trash-entry">${ico('trash')}<span>這趟旅程的垃圾桶</span><em>${(state.data.trashItems || []).length + (state.data.trashPhotos || []).length} 項 ›</em></button>`,
     onDelete: async () => {
       local.toTrash({ id: state.id, name: t.name, start: t.start, end: t.end });
-      showHome(); toast(`已把「${t.name}」移到垃圾桶，可以從首頁的垃圾桶還原`);
+      navigate('back', showHome); toast(`已把「${t.name}」移到垃圾桶，可以從首頁的垃圾桶還原`);
     },
     onOk: async fd => {
       const data = readTripFields(fd);
@@ -2932,19 +2938,121 @@ function renderRecap() {
 }
 
 /* ---------- 啟動 ---------- */
-$('#backBtn').onclick = showHome;
+$('#backBtn').onclick = goBack;
 $('#menuBtn').onclick = openDrawer;
 $('#drawerMask').onclick = closeDrawer;
 $('#drawerClose').onclick = closeDrawer;
 $('#settingsBtn').onclick = editTrip;
 $('#shareBtn').onclick = share;
 $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };
-document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  if (state.tab === b.dataset.tab) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  state.tab = b.dataset.tab; render(); window.scrollTo(0, 0); animateView('tab');
+});
 
-function route() {
-  const m = location.hash.match(/([tr])=([a-z0-9]+)/);
-  if (m) openTrip(m[2], m[1] === 'r'); else if (state.id) showHome();
+/* ---------- 頁面切換（像 LINE）：往下一層從右邊滑進來，返回時往右滑出去 ---------- */
+// 頁面層級：首頁 → 旅行日記 → 旅程
+const RANK = { home: 0, journal: 1, trip: 2 };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+// iPhone 的 Safari 自己有左滑返回的動畫，那時候不要再多播一次
+const iosBrowser = /iP(hone|ad|od)/.test(navigator.userAgent) && !standalone;
+const pageScroll = {};
+
+function animateView(kind) {
+  if (reduceMotion.matches) return;
+  const v = $('#view');
+  v.classList.remove('nav-in-forward', 'nav-in-back', 'nav-in-tab');
+  void v.offsetWidth;
+  v.classList.add('nav-in-' + kind);
+  v.addEventListener('animationend', () => v.classList.remove('nav-in-' + kind), { once: true });
 }
+
+function navigate(dir, update) {
+  const from = state.page;
+  if (from) pageScroll[from] = window.scrollY;
+  const run = async () => {
+    const r = update();
+    window.scrollTo(0, dir === 'back' ? pageScroll[state.page] || 0 : 0);
+    await r;
+  };
+  if (reduceMotion.matches || dir === 'none') return run();
+  if (document.startViewTransition) {
+    const html = document.documentElement;
+    html.dataset.nav = dir;
+    const vt = document.startViewTransition(run);
+    vt.finished.finally(() => { if (html.dataset.nav === dir) delete html.dataset.nav; });
+    return vt.updateCallbackDone;
+  }
+  // 舊一點的瀏覽器：只讓新頁面滑進來
+  const p = run();
+  animateView(dir);
+  return p;
+}
+
+// 進到下一頁：記在瀏覽歷史裡，手機的「返回」手勢和左上角返回鍵就會回到同一個地方
+function pushPage(hash) {
+  if (location.hash === hash) return route();
+  history.pushState({ inApp: 1 }, '', hash);
+  route();
+}
+function goBack() {
+  if (history.state && history.state.inApp) history.back();
+  else navigate('back', showHome);
+}
+
+let swipedBack = false;
+function route(e) {
+  const m = location.hash.match(/([tr])=([a-z0-9]+)/);
+  const to = m ? 'trip' : location.hash === '#journal' ? 'journal' : 'home';
+  if (to === 'trip' && state.page === 'trip' && state.id === m[2]) return;
+  if (to !== 'trip' && to === state.page) return;
+  const show = to === 'trip' ? () => openTrip(m[2], m[1] === 'r') : to === 'journal' ? showJournal : showHome;
+  if (swipedBack) { swipedBack = false; show(); animateView('back'); return; }
+  if (!state.page || (e && iosBrowser)) return show();
+  navigate(RANK[to] > RANK[state.page] ? 'forward' : RANK[to] < RANK[state.page] ? 'back' : 'tab', show);
+}
+
+// 加到主畫面的 iPhone 沒有瀏覽器的返回手勢：從螢幕左邊緣往右滑就返回
+(function edgeSwipeBack() {
+  if (!(navigator.standalone === true || (standalone && /iP(hone|ad|od)/.test(navigator.userAgent)))) return;
+  const v = $('#view');
+  let x0 = 0, y0 = 0, t0 = 0, dx = 0, on = false, horiz = null;
+  addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    on = e.touches.length === 1 && t.clientX < 24 && !$('#backBtn').hidden && !$('#dialog').open && !$('#drawer').classList.contains('open');
+    if (!on) return;
+    x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); dx = 0; horiz = null;
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (!on) return;
+    const t = e.touches[0];
+    const mx = t.clientX - x0, my = t.clientY - y0;
+    if (horiz === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) horiz = mx > Math.abs(my);
+    if (!horiz) { if (horiz === false) on = false; return; }
+    dx = Math.max(0, mx);
+    v.style.transition = 'none';
+    v.style.transform = `translateX(${dx}px)`;
+    v.style.boxShadow = '-8px 0 24px rgba(0,0,0,.12)';
+  }, { passive: true });
+  const end = () => {
+    if (!on) return; on = false;
+    if (!horiz) return;
+    const fast = dx / Math.max(1, Date.now() - t0) > 0.5;
+    const go = dx > innerWidth * 0.33 || (fast && dx > 40);
+    v.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)';
+    v.style.transform = go ? 'translateX(100%)' : '';
+    setTimeout(() => {
+      v.style.transition = v.style.transform = v.style.boxShadow = '';
+      if (go) {
+        // 舊頁面已經滑出去了，新頁面直接從左邊接上（不再播一次整頁動畫）
+        if (history.state && history.state.inApp) { swipedBack = true; history.back(); }
+        else { navigate('none', showHome); animateView('back'); }
+      }
+    }, 220);
+  };
+  addEventListener('touchend', end); addEventListener('touchcancel', end);
+})();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
@@ -2969,8 +3077,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   if (store.account()) { await step('帳號資料', pullProfile().catch(e => console.warn('profile', e)), 4000); startProfileWatch(); }
   window.__bootStep = '首頁';
   if (location.search.includes('emulator')) window.__test = { pullProfile, showHome, local, startProfileWatch };
-  window.addEventListener('hashchange', route);
-  if (/[tr]=/.test(location.hash)) route(); else showHome();
+  // popstate 也涵蓋網址 # 改變（手機返回鍵、返回手勢）
+  window.addEventListener('popstate', route);
+  route();
   window.__booted = true;
 })();
 

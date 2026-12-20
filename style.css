@@ -765,3 +765,54 @@ html[data-theme=coral] {
 .balances .bal-who { display: inline-flex; align-items: center; gap: 8px; }
 .transfers li { flex-wrap: wrap; gap: 6px; }
 .transfers .av { margin-left: 0; }
+
+/* ---------- 頁面切換動畫（像 LINE） ---------- */
+#view { min-height: calc(100dvh - 60px - env(safe-area-inset-top)); }
+/* 往下一層：新頁從右邊滑進來蓋住舊頁，舊頁稍微往左退、變暗 */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .34s; animation-timing-function: cubic-bezier(.22, .8, .24, 1); animation-fill-mode: both; mix-blend-mode: normal; }
+html[data-nav=forward]::view-transition-old(root) { animation-name: pg-out-left; }
+html[data-nav=forward]::view-transition-new(root) { animation-name: pg-in-right; box-shadow: -10px 0 28px rgba(0,0,0,.14); }
+/* 返回：目前這頁往右滑出去，上一頁從左邊回來 */
+html[data-nav=back]::view-transition-old(root) { animation-name: pg-out-right; z-index: 2; box-shadow: -10px 0 28px rgba(0,0,0,.14); }
+html[data-nav=back]::view-transition-new(root) { animation-name: pg-in-left; }
+html[data-nav=tab]::view-transition-old(root) { animation: .15s ease both pg-fade-out; }
+html[data-nav=tab]::view-transition-new(root) { animation: .18s ease both pg-fade-in; }
+@keyframes pg-in-right { from { transform: translateX(100%); } }
+@keyframes pg-out-left { to { transform: translateX(-28%); filter: brightness(.9); } }
+@keyframes pg-in-left { from { transform: translateX(-28%); filter: brightness(.9); } }
+@keyframes pg-out-right { to { transform: translateX(100%); } }
+@keyframes pg-fade-out { to { opacity: 0; } }
+@keyframes pg-fade-in { from { opacity: 0; } }
+/* 沒有 View Transitions 的瀏覽器：只讓新頁面動 */
+#view.nav-in-forward { animation: .3s cubic-bezier(.22, .8, .24, 1) both view-in-right; }
+#view.nav-in-back { animation: .3s cubic-bezier(.22, .8, .24, 1) both view-in-left; }
+/* 切換底下分頁：很快地淡入，跟 LINE 一樣幾乎沒感覺但不會「啪」一下 */
+#view.nav-in-tab { animation: .18s ease-out both view-in-tab; }
+@keyframes view-in-right { from { transform: translateX(40%); opacity: .4; } }
+@keyframes view-in-left { from { transform: translateX(-24%); opacity: .4; } }
+@keyframes view-in-tab { from { opacity: 0; transform: translateY(6px); } }
+
+/* 對話框：從下面輕輕浮上來，背景慢慢變暗 */
+dialog[open] { animation: dlg-in .26s cubic-bezier(.22, .8, .24, 1); }
+dialog[open]::backdrop { animation: fade-in .22s ease; }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(28px) scale(.98); } }
+@keyframes fade-in { from { opacity: 0; } }
+#drawerMask:not([hidden]) { animation: fade-in .25s ease; }
+#drawer { transition-timing-function: cubic-bezier(.22, .8, .24, 1); transition-duration: .28s; }
+#lightbox:not([hidden]) { animation: fade-in .2s ease; }
+
+/* 點下去馬上有回饋（不用等 300ms、沒有灰色閃框） */
+button, a, label, .row-card, [data-jgo], [role=button] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button { transition: transform .12s ease, background-color .15s ease, opacity .15s ease; }
+button:active:not(:disabled) { transform: scale(.97); }
+.tabbar button:active, .icon-btn:active { transform: none; opacity: .55; }
+.tabbar button .ico { transition: transform .2s cubic-bezier(.3, 1.6, .5, 1); }
+.tabbar button.active .ico { transform: scale(1.08); }
+.row-card, [data-jgo] { transition: transform .12s ease, opacity .12s ease; }
+.row-card:active, [data-jgo]:active { transform: scale(.98); opacity: .85; }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; }
+  #view[class*=nav-in-], dialog[open], dialog[open]::backdrop, #drawerMask:not([hidden]) { animation: none !important; }
+  button { transition: none; }
+}
